@@ -90,8 +90,14 @@ for (const file of filesToObfuscate) {
 // 补丁模式：提取 app.asar 到 patch/ 目录
 if (isPatch) {
   const outputDir = pkg.build.directories.output || '../dist';
-  const platformDir = process.platform === 'darwin' ? 'mac' : 'win-unpacked';
-  const asarSrc = path.join(outputDir, platformDir, 'resources', 'app.asar');
+  // macOS 上可能是 mac 或 mac-arm64
+  const platformDirs = process.platform === 'darwin' ? ['mac-arm64', 'mac'] : ['win-unpacked'];
+  let asarSrc = null;
+  for (const d of platformDirs) {
+    const p = path.join(outputDir, d, 'resources', 'app.asar');
+    if (fs.existsSync(p)) { asarSrc = p; break; }
+  }
+  if (!asarSrc) asarSrc = path.join(outputDir, platformDirs[0], 'resources', 'app.asar');
 
   if (!fs.existsSync(asarSrc)) {
     console.error(`\n错误: 找不到 ${asarSrc}`);

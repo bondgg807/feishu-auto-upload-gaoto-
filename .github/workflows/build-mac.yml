@@ -5,9 +5,6 @@ on:
     branches: [master, main]
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: macos-latest
@@ -29,29 +26,30 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: Debug build output
+      - name: Package
         run: |
-          echo "=== looking for build output ==="
-          ls -la ../
-          ls -la ../auto_upload_app_v1.5_dist/ 2>/dev/null || echo "no auto_upload_app_v1.5_dist"
-          find ../auto_upload_app_v1.5_dist -type f -o -type d | head -50 2>/dev/null || echo "nothing found"
+          DIST="../auto_upload_app_v1.5_dist"
+          # 找到构建输出目录 (mac 或 mac-arm64)
+          MAC_DIR=$(ls -d $DIST/mac* 2>/dev/null | head -1)
+          echo "Found: $MAC_DIR"
+          ls -la "$MAC_DIR"/
 
-      - name: Copy artifacts
-        run: |
-          mkdir -p release
-          cp -r ../auto_upload_app_v1.5_dist/mac/*.app release/ 2>/dev/null || echo "no .app in mac"
-          cp ../auto_upload_app_v1.5_dist/mac/*.dmg release/ 2>/dev/null || echo "no .dmg in mac"
-          cp ../auto_upload_app_v1.5_dist/mac/*.zip release/ 2>/dev/null || echo "no .zip in mac"
-          # 如果都没东西，打包整个 mac 目录
-          if [ -z "$(ls -A release 2>/dev/null)" ]; then
-            if [ -d "../auto_upload_app_v1.5_dist/mac" ]; then
-              cd ../auto_upload_app_v1.5_dist && zip -r $GITHUB_WORKSPACE/release/飞书自动上传-mac.zip mac/
-            fi
+          # 重命名 Electron.app → 飞书自动上传.app
+          if [ -d "$MAC_DIR/飞书自动上传.app" ]; then
+            APP="$MAC_DIR/飞书自动上传.app"
+          elif [ -d "$MAC_DIR/Electron.app" ]; then
+            mv "$MAC_DIR/Electron.app" "$MAC_DIR/飞书自动上传.app"
+            APP="$MAC_DIR/飞书自动上传.app"
           fi
-          ls -la release/ 2>/dev/null || echo "release dir empty"
+          echo "App: $APP"
 
-      - name: Upload as Artifact
+          # zip 打包
+          cd "$MAC_DIR"
+          zip -r "$GITHUB_WORKSPACE/飞书自动上传-mac.zip" "飞书自动上传.app"
+          cd "$GITHUB_WORKSPACE"
+
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: feishu-auto-upload-mac
-          path: release/*
+          name: 飞书自动上传-mac
+          path: 飞书自动上传-mac.zip
