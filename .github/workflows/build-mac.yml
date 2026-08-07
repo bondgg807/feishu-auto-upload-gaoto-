@@ -5,6 +5,9 @@ on:
     branches: [master, main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -26,31 +29,29 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: List output
+      - name: Debug build output
         run: |
-          echo "=== dist directory ==="
-          find ../auto_upload_app_v1.5_dist -maxdepth 3 -ls 2>/dev/null || echo "no dist found"
+          echo "=== looking for build output ==="
+          ls -la ../
+          ls -la ../auto_upload_app_v1.5_dist/ 2>/dev/null || echo "no auto_upload_app_v1.5_dist"
+          find ../auto_upload_app_v1.5_dist -type f -o -type d | head -50 2>/dev/null || echo "nothing found"
 
       - name: Copy artifacts
         run: |
           mkdir -p release
-          cp -r ../auto_upload_app_v1.5_dist/mac/*.app release/ 2>/dev/null || true
-          cp -r ../auto_upload_app_v1.5_dist/mac-arm64/*.app release/ 2>/dev/null || true
-          cp ../auto_upload_app_v1.5_dist/mac/*.dmg release/ 2>/dev/null || true
-          cp ../auto_upload_app_v1.5_dist/mac/*.zip release/ 2>/dev/null || true
-          # 如果上面都没东西，直接把整个 mac 目录打包
-          if [ -z "$(ls -A release)" ]; then
-            echo "No single files, zipping mac directory"
-            zip -r release/飞书自动上传-mac.zip ../auto_upload_app_v1.5_dist/mac/ 2>/dev/null || true
-            zip -r release/飞书自动上传-mac.zip ../auto_upload_app_v1.5_dist/mac-arm64/ 2>/dev/null || true
+          cp -r ../auto_upload_app_v1.5_dist/mac/*.app release/ 2>/dev/null || echo "no .app in mac"
+          cp ../auto_upload_app_v1.5_dist/mac/*.dmg release/ 2>/dev/null || echo "no .dmg in mac"
+          cp ../auto_upload_app_v1.5_dist/mac/*.zip release/ 2>/dev/null || echo "no .zip in mac"
+          # 如果都没东西，打包整个 mac 目录
+          if [ -z "$(ls -A release 2>/dev/null)" ]; then
+            if [ -d "../auto_upload_app_v1.5_dist/mac" ]; then
+              cd ../auto_upload_app_v1.5_dist && zip -r $GITHUB_WORKSPACE/release/飞书自动上传-mac.zip mac/
+            fi
           fi
-          ls -la release/
+          ls -la release/ 2>/dev/null || echo "release dir empty"
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
+      - name: Upload as Artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ github.run_number }}
-          name: "v1.5.${{ github.run_number }}"
-          files: release/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: feishu-auto-upload-mac
+          path: release/*
