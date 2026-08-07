@@ -43,9 +43,13 @@ jobs:
           fi
           echo "App: $APP"
 
+          # 复制首次使用脚本
+          cp "$GITHUB_WORKSPACE/首次使用.command" "$MAC_DIR/"
+
           # zip 打包
           cd "$MAC_DIR"
-          zip -r "$GITHUB_WORKSPACE/飞书自动上传-mac.zip" "飞书自动上传.app"
+          chmod +x "首次使用.command"
+          zip -r "$GITHUB_WORKSPACE/飞书自动上传-mac.zip" "飞书自动上传.app" "首次使用.command"
           cd "$GITHUB_WORKSPACE"
 
       - name: Upload Artifact
