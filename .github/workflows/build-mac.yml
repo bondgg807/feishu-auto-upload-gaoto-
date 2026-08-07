@@ -26,12 +26,24 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: Copy artifacts to workspace
+      - name: List output
+        run: |
+          echo "=== dist directory ==="
+          find ../auto_upload_app_v1.5_dist -maxdepth 3 -ls 2>/dev/null || echo "no dist found"
+
+      - name: Copy artifacts
         run: |
           mkdir -p release
+          cp -r ../auto_upload_app_v1.5_dist/mac/*.app release/ 2>/dev/null || true
+          cp -r ../auto_upload_app_v1.5_dist/mac-arm64/*.app release/ 2>/dev/null || true
           cp ../auto_upload_app_v1.5_dist/mac/*.dmg release/ 2>/dev/null || true
           cp ../auto_upload_app_v1.5_dist/mac/*.zip release/ 2>/dev/null || true
-          cp ../auto_upload_app_v1.5_dist/mac/*.app release/ 2>/dev/null || true
+          # 如果上面都没东西，直接把整个 mac 目录打包
+          if [ -z "$(ls -A release)" ]; then
+            echo "No single files, zipping mac directory"
+            zip -r release/飞书自动上传-mac.zip ../auto_upload_app_v1.5_dist/mac/ 2>/dev/null || true
+            zip -r release/飞书自动上传-mac.zip ../auto_upload_app_v1.5_dist/mac-arm64/ 2>/dev/null || true
+          fi
           ls -la release/
 
       - name: Create Release
