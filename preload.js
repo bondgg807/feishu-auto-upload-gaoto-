@@ -1,0 +1,40 @@
+/**
+ * Preload script - 安全桥接主进程与渲染进程
+ */
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  // 激活
+  activate: (code) => ipcRenderer.invoke('activate', code),
+  isActivated: () => ipcRenderer.invoke('is-activated'),
+
+  // 配置
+  getConfig: () => ipcRenderer.invoke('get-config'),
+  saveConfig: (cfg) => ipcRenderer.invoke('save-config', cfg),
+
+  // 监控控制
+  startMonitor: () => ipcRenderer.invoke('start-monitor'),
+  stopMonitor: () => ipcRenderer.invoke('stop-monitor'),
+  getStatus: () => ipcRenderer.invoke('get-status'),
+  showConfirm: (message) => ipcRenderer.invoke('show-confirm', message),
+  selectDirectory: () => ipcRenderer.invoke('select-directory'),
+
+  // 日志监听
+  onLogMessage: (callback) => {
+    ipcRenderer.on('log-message', (_event, data) => callback(data));
+  },
+  onStatusChanged: (callback) => {
+    ipcRenderer.on('status-changed', (_event, data) => callback(data));
+  },
+  onFloatStatus: (callback) => {
+    ipcRenderer.on('float-status-update', (_event, data) => callback(data));
+  },
+  floatClick: () => ipcRenderer.send('float-window-clicked'),
+  onFloatProgress: (callback) => ipcRenderer.on('float-progress-update', (_event, data) => callback(data)),
+  hideTableView: () => ipcRenderer.send('hide-table-view'),
+  showTableView: () => ipcRenderer.send('show-table-view'),
+
+  // 热更新
+  onUpdateAvailable: (callback) => ipcRenderer.on('update-available', (_event, data) => callback(data)),
+  restartApp: () => ipcRenderer.invoke('update:restart'),
+});

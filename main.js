@@ -1,0 +1,523 @@
+/**
+ * 飞书视频自动上传 - Electron 主进程
+ */
+'use strict';
+
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+
+// 核心模块
+const core = require('./core');
+const browser = require('./browser');
+const upload = require('./upload');
+const monitor = require('./monitor');
+
+// CDP 端口
+app.commandLine.appendSwitch('remote-debugging-port', '9222');
+core.setApp(app);
+
+// ============================================================
+// 激活码校验
+// ============================================================
+const ACTIVATION_HASHES = [
+  "70f66f068b169d6f31abb56571968dcac1e920ae9fa7306e3511110a9533d64d",
+  "5a2d7b47475b466ba8973547f661bf6c3869e12cc9037df6523c25730673068b",
+  "a16fe2b37727867c31ae3c5213f9d8784b8c3e1eb734015739d8bc43d6be078b",
+  "cef2059460fcab4d4b929c0da3d3ff90509cf078b712965ddbd5ade245dd7502",
+  "94709d80b0c01201a8e085a758d4e87e61a91e08d43384b2948368deeaf450be",
+  "d7e0b18d9c9f45559d485cf5b6af3d38b89385140dfb3a608c75f33b6adcfd19",
+  "a192aa40af8db87c6a0e15f0f1f8662a50b36fc8e09d401a828d9d0375c94d9f",
+  "b9ea641a38ae96e081b83c1a6029f119b55b7938cf8c6b211f1252035618ca69",
+  "d4bd650014e0f936d216254957fc175edcaeadfef23d071972f2e580f855263d",
+  "73cddd69376c6da48386c3976fef0a902a73dfe0f9fe7af47d4ea5149c23db25",
+  "b08de543620923fd85af8a43f20242f7951381b9ab27f224a4e8ace36f26452a",
+  "cd19d926725ff67c0492577e90a4fa54332f1fe6cfa3c85dd354c534c298954b",
+  "ce059c6719f9d1d08ee255b9788dba42f48c850a99e94dfc28b20bfb8d55be80",
+  "9501e797b404e3f6c5a2d238caee958dc96e28f264a01f3b31136eb634130acf",
+  "3a5ca963d183d2c26812b3cdcd488abc3ada55a841e0fff77263db696b9a4d05",
+  "3f698a1159f20a5b0e8bb1a4526c1bc0b5417791a27c0fa75ea1bc6d59a69d5b",
+  "5adc9c417b1d6daea34f1d8e86e98c47797fc4cde0826c769436e287e58b7bfb",
+  "3b7fce5de2e2cca703a888d0413d13a02a83cf56603b44e6fe010b26991482ec",
+  "7d205a33122967c634dc025c54667000d7d31463611b001dff2f4a89145dcf4d",
+  "16cae25e4989b3359b0294f2d541a77b67c01240f3791cf2aa0e0dc5cd1223cf",
+  "a236b2cf904648c1f2c174f31f981514a88f06257f22eb0967cdd2ad2fcaaf94",
+  "bb3aa0d0825af277bfd057d35b2b92b1c351451caac7505b210a54833aa9339b",
+  "700cbca8c8dd712218e804eeee7cf033f8a3accfc9e2389fcf8ad450b497edbb",
+  "d792b3af434a7313efe4d3fb6fc667838da5ffb0087ef9a27e8376096196207f",
+  "e7bcf228b8c40b129da7428dc3e423afab713f32b124b5b8bac640e15a272d27",
+  "ecfe024ef1afb144eeee5bd7e4e15911d4a4195cea5a0e54c08d98d16f36116b",
+  "7ea7edbdc179c94fde2456c2058886c0dce42c37fda68ad811632b6c109c9705",
+  "8321257a5ea9a31d80350e0a30d684c4e38a50b2a40505ac5840721868f6433e",
+  "3ab7d26043a1b826e9540b1ebec7f0d754b06c48564e24150bff7d0f8dd7f95e",
+  "97db7ec7520c595e5f121e3c2ef2bb99292666422ad9f2644bf9fb510a6b423a"
+];
+
+let usedActivations = [];
+
+function loadUsedActivations() {
+  try {
+    const f = path.join(core.CONFIG.dataDir, 'activations.json');
+    if (fs.existsSync(f)) {
+      usedActivations = JSON.parse(fs.readFileSync(f, 'utf-8'));
+    }
+  } catch (_) { usedActivations = []; }
+}
+
+function saveUsedActivations() {
+  try {
+    if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
+    fs.writeFileSync(path.join(core.CONFIG.dataDir, 'activations.json'), JSON.stringify(usedActivations, null, 2), 'utf-8');
+  } catch (_) {}
+}
+
+function validateActivationCode(code) {
+  const clean = code.replace(/\s/g, '').toUpperCase();
+  const hash = crypto.createHash('sha256').update(clean).digest('hex');
+  const idx = ACTIVATION_HASHES.indexOf(hash);
+  if (idx === -1) return { valid: false, reason: '激活码无效' };
+  const usedIdx = usedActivations.findIndex(u => u.idx === idx);
+  if (usedIdx !== -1) {
+    return { valid: true, idx, alreadyUsed: true };
+  }
+  return { valid: true, idx, alreadyUsed: false };
+}
+
+function markActivationUsed(idx, userName) {
+  usedActivations.push({ idx, userName, activatedAt: new Date().toISOString() });
+  saveUsedActivations();
+}
+
+function isActivated() {
+  return core.config && core.config.activated === true;
+}
+
+// ============================================================
+// 图标生成
+// ============================================================
+function pointInArrow(px, py) {
+  const verts = [
+    [ 0.00, -0.72],
+    [-0.54,  0.08],
+    [-0.20,  0.08],
+    [-0.20,  0.48],
+    [ 0.20,  0.48],
+    [ 0.20,  0.08],
+    [ 0.54,  0.08],
+  ];
+  let inside = false;
+  for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
+    const [xi, yi] = verts[i];
+    const [xj, yj] = verts[j];
+    if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function makeIcon(size) {
+  const buf = Buffer.alloc(size * size * 4, 0);
+  const cx = (size - 1) / 2, cy = (size - 1) / 2;
+  const R = size / 2 - 1, innerR = R - 2, glowR = R + 2;
+  const green = { r: 34, g: 197, b: 94 }, white = { r: 255, g: 255, b: 255 };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x - cx) / R, dy = (y - cy) / R;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      let r = 0, g = 0, b = 0, a = 0;
+
+      if (d <= 1) {
+        const color = pointInArrow(dx, dy) ? white : green;
+        r = color.r; g = color.g; b = color.b;
+        if (d <= innerR / R) { a = 255; }
+        else { a = Math.round(255 * (1 - (d - innerR / R) / (1 - innerR / R))); }
+      } else if (d <= glowR / R) {
+        r = green.r; g = green.g; b = green.b;
+        a = Math.round(50 * (1 - (d - 1) / (glowR / R - 1)));
+      }
+
+      const idx = (y * size + x) * 4;
+      buf[idx] = r; buf[idx + 1] = g; buf[idx + 2] = b; buf[idx + 3] = a;
+    }
+  }
+  return nativeImage.createFromBuffer(buf, { width: size, height: size });
+}
+
+function makeMultiSizeIcon(sizes) {
+  const icon = nativeImage.createEmpty();
+  for (const { size, scale } of sizes) {
+    icon.addRepresentation({ scaleFactor: scale, buffer: makeIcon(size).toPNG(), width: size, height: size });
+  }
+  return icon;
+}
+
+// ============================================================
+// 窗口 / 托盘 / 退出
+// ============================================================
+function createTray() {
+  const icon = makeMultiSizeIcon([{ size: 16, scale: 1 }, { size: 32, scale: 2 }]);
+  core.tray = new Tray(icon);
+  core.tray.setToolTip('飞书视频自动上传');
+
+  const contextMenu = Menu.buildFromTemplate([
+    { label: '显示主窗口', click: () => showMainWindow() },
+    { type: 'separator' },
+    { label: '退出', click: () => quitApp() },
+  ]);
+  core.tray.setContextMenu(contextMenu);
+
+  core.tray.on('click', () => {
+    if (core.mainWindow && !core.mainWindow.isDestroyed()) {
+      core.mainWindow.isVisible() ? hideMainWindow() : showMainWindow();
+    }
+  });
+}
+
+async function showMainWindow() {
+  if (!core.mainWindow || core.mainWindow.isDestroyed()) return;
+  core.mainWindow.setOpacity(0);
+  core.mainWindow.show();
+  core.mainWindow.focus();
+  for (let i = 0; i <= 10; i++) { core.mainWindow.setOpacity(i / 10); await core.sleep(25); }
+}
+
+async function hideMainWindow() {
+  if (!core.mainWindow || core.mainWindow.isDestroyed()) return;
+  for (let i = 10; i >= 0; i--) { core.mainWindow.setOpacity(i / 10); await core.sleep(25); }
+  core.mainWindow.hide();
+  core.mainWindow.setOpacity(1);
+}
+
+async function showQuitConfirm() {
+  const { response } = await dialog.showMessageBox(core.mainWindow, {
+    type: 'question', buttons: ['取消', '确定关闭'], defaultId: 0,
+    title: '确认关闭', message: '确定要关闭程序吗？',
+  });
+  return response === 1;
+}
+
+async function quitApp() {
+  core.stopRequested = true;
+  core.monitoring = false;
+  if (core.playwrightCtx.app) {
+    try { await core.playwrightCtx.app.close(); } catch (_) {}
+    core.playwrightCtx = { app: null, page: null };
+  }
+  if (browser.tableView) { core.mainWindow.contentView.removeChildView(browser.tableView); browser.tableView = null; }
+  if (core.floatWindow && !core.floatWindow.isDestroyed()) core.floatWindow.destroy();
+  if (core.tray) core.tray.destroy();
+  if (core.mainWindow && !core.mainWindow.isDestroyed()) core.mainWindow.destroy();
+  app.quit();
+}
+
+function createFloatWindow() {
+  const { screen } = require('electron');
+  const { width: sw } = screen.getPrimaryDisplay().workAreaSize;
+
+  core.floatWindow = new BrowserWindow({
+    width: 220, height: 52,
+    frame: false, transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true, skipTaskbar: true, resizable: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, nodeIntegration: false,
+    },
+  });
+  core.floatWindow.setBackgroundColor('#00000000');
+  core.floatWindow.loadFile(path.join(__dirname, 'renderer', 'float.html'));
+  core.floatWindow.setPosition(sw - 240, screen.getPrimaryDisplay().workAreaSize.height - 70);
+  core.floatWindow.setVisibleOnAllWorkspaces(true);
+  core.floatWindow.on('close', (e) => { e.preventDefault(); core.floatWindow.hide(); });
+}
+
+function createWindow() {
+  const appIcon = makeMultiSizeIcon([
+    { size: 32, scale: 1 }, { size: 64, scale: 2 }, { size: 128, scale: 4 },
+  ]);
+
+  core.mainWindow = new BrowserWindow({
+    width: 960, height: 750, resizable: true,
+    icon: appIcon,
+    backgroundColor: '#1a1d23',
+    titleBarOverlay: process.platform === 'win32' ? {
+      color: '#1a1d23', symbolColor: '#99a0aa', height: 32,
+    } : undefined,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : undefined,
+    title: '飞书视频自动上传',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, nodeIntegration: false,
+    },
+  });
+
+  core.mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  core.mainWindow.setMenuBarVisibility(false);
+
+  core.mainWindow.on('closed', () => { core.mainWindow = null; });
+
+  core.mainWindow.on('close', async (e) => {
+    e.preventDefault();
+
+    if (core.closeAction === 'tray') { hideMainWindow(); return; }
+    if (core.closeAction === 'quit') {
+      const confirmed = await showQuitConfirm();
+      if (confirmed) quitApp();
+      return;
+    }
+
+    const { response, checkboxChecked } = await dialog.showMessageBox(core.mainWindow, {
+      type: 'question',
+      buttons: ['最小化到托盘', '退出程序', '取消'],
+      defaultId: 0, cancelId: 2,
+      checkboxLabel: '记住我的选择',
+      title: '关闭窗口', message: '请选择关闭行为',
+    });
+
+    if (checkboxChecked) {
+      core.closeAction = response === 0 ? 'tray' : 'quit';
+      if (core.config) {
+        core.config.closeAction = core.closeAction;
+        try { fs.writeFileSync(core.getConfigFile(), JSON.stringify(core.config, null, 2), 'utf-8'); } catch (_) {}
+      }
+    }
+
+    if (response === 0) { hideMainWindow(); }
+    else if (response === 1) {
+      const confirmed = await showQuitConfirm();
+      if (confirmed) quitApp();
+    }
+  });
+}
+
+// ============================================================
+// IPC
+// ============================================================
+function setupIPC() {
+  ipcMain.handle('activate', (_event, code) => {
+    const result = validateActivationCode(code);
+    if (result.valid && !result.alreadyUsed) markActivationUsed(result.idx, '');
+    return result;
+  });
+
+  ipcMain.handle('is-activated', () => isActivated());
+
+  ipcMain.handle('get-config', () => core.config);
+
+  ipcMain.handle('save-config', async (_event, cfg) => {
+    if (core.config && core.config.activated) cfg.activated = true;
+    return await core.saveConfig(cfg);
+  });
+
+  ipcMain.handle('start-monitor', async () => {
+    if (core.monitoring) return { success: false, message: '已在运行中' };
+
+    core.monitoring = true;
+    core.stopRequested = false;
+    core.state = core.loadState();
+
+    const prevDate = core.state.lastDate;
+    const prevNextRow = core.state.nextRow;
+
+    const today = core.getTodayMD();
+    if (core.state.lastDate !== today) {
+      core.sendLog('info', `日期变更: ${core.state.lastDate} → ${today}，重置表格状态`);
+      core.state.keywords = {};
+      core.state.keywordOrder = [];
+      core.state.nextRow = 2;
+      core.state.processedFiles = {};
+      core.state.lastDate = today;
+      core.saveState(core.state);
+    }
+
+    core.seen = {};
+    for (const [fp] of Object.entries(core.state.processedFiles || {})) {
+      try {
+        const normPath = path.normalize(fp);
+        core.seen[normPath] = fs.statSync(normPath).mtimeMs;
+      } catch (_) {}
+    }
+
+    if (!core.config || !core.config.productDir) {
+      core.sendLog('error', '请先在设置中配置成品目录');
+      core.monitoring = false;
+      core.sendStatus(false);
+      return { success: false, message: '请先在设置中配置成品目录' };
+    }
+
+    core.sendStatus(true);
+    core.sendLog('info', '====== 监控已启动 ======');
+    core.sendLog('info', `成品目录: ${core.config.productDir}`);
+    if (core.config.rawDir) core.sendLog('info', `原始素材目录: ${core.config.rawDir}`);
+    core.sendLog('info', `用户名: ${(core.config && core.config.userName) || '未设置'}`);
+
+    const todayDir = core.getTodayDir();
+    if (fs.existsSync(todayDir)) {
+      core.sendLog('info', `当天文件夹已存在: 成品/${today}`);
+    } else {
+      try {
+        fs.mkdirSync(todayDir, { recursive: true });
+        core.sendLog('info', `已创建当天文件夹: 成品/${today}`);
+      } catch (e) {
+        core.sendLog('error', `创建文件夹失败: ${e.message}`);
+      }
+    }
+    if (core.config && core.config.rawDir) {
+      const rawDir = path.join(core.config.rawDir, today);
+      if (fs.existsSync(rawDir)) {
+        core.sendLog('info', `当天文件夹已存在: 原始素材/${today}`);
+      } else {
+        try {
+          fs.mkdirSync(rawDir, { recursive: true });
+          core.sendLog('info', `已创建当天文件夹: 原始素材/${today}`);
+        } catch (e) {
+          core.sendLog('error', `创建文件夹失败: ${e.message}`);
+        }
+      }
+    }
+    core.createDailyFolders();
+
+    core.sendLog('info', '正在打开飞书表格...');
+    try { await browser.ensureBrowser(); } catch (e) { core.sendLog('error', `浏览器启动失败: ${e.message}`); }
+
+    if (core.config && core.config.clearPreviousRows && prevDate && prevDate !== today && prevNextRow > 2) {
+      try {
+        await upload.clearTableRows(2, prevNextRow - 1);
+      } catch (e) {
+        core.sendLog('warn', `清除往期行失败: ${e.message}`);
+      }
+    }
+
+    monitor.monitorLoop().catch(e => {
+      core.sendLog('error', `监控崩溃: ${e.message}`);
+      core.monitoring = false;
+      core.sendStatus(false);
+    });
+
+    return { success: true };
+  });
+
+  ipcMain.handle('stop-monitor', () => {
+    if (!core.monitoring) return { success: false, message: '未在运行' };
+    core.stopRequested = true;
+    core.monitoring = false;
+    core.sendLog('info', '正在停止...');
+    return { success: true };
+  });
+
+  ipcMain.handle('show-confirm', async (_event, message) => {
+    const { response } = await dialog.showMessageBox(core.mainWindow, {
+      type: 'question', buttons: ['取消', '确定'], defaultId: 1,
+      title: '确认', message: message,
+    });
+    return response === 1;
+  });
+
+  ipcMain.handle('select-directory', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(core.mainWindow, {
+      properties: ['openDirectory'],
+    });
+    if (canceled || filePaths.length === 0) return null;
+    return filePaths[0];
+  });
+
+  ipcMain.on('hide-table-view', () => {
+    if (browser.tableView) { core.mainWindow.contentView.removeChildView(browser.tableView); }
+  });
+  ipcMain.on('show-table-view', () => {
+    if (browser.tableView) { core.mainWindow.contentView.addChildView(browser.tableView); browser.updateTableViewBounds(); }
+  });
+
+  ipcMain.on('float-window-clicked', () => {
+    if (core.mainWindow && !core.mainWindow.isDestroyed()) {
+      core.mainWindow.isVisible() ? hideMainWindow() : showMainWindow();
+    }
+  });
+
+  ipcMain.handle('get-status', () => ({ running: core.monitoring }));
+
+  ipcMain.handle('update:restart', async () => { app.relaunch(); app.exit(0); });
+}
+
+// ============================================================
+// 热更新
+// ============================================================
+let pendingUpdateVersion = null;
+
+function checkPatchUpdate() {
+  if (!app.isPackaged) return;
+
+  const exeDir = path.dirname(process.execPath);
+  const patchDir = path.join(exeDir, 'patch');
+  const patchAsar = path.join(patchDir, 'app.asar');
+  const patchJson = path.join(patchDir, 'patch.json');
+
+  if (!fs.existsSync(patchAsar) || !fs.existsSync(patchJson)) return;
+
+  try {
+    const patchInfo = JSON.parse(fs.readFileSync(patchJson, 'utf-8'));
+    const currentVer = app.getVersion();
+
+    if (patchInfo.version === currentVer) {
+      fs.rmSync(patchDir, { recursive: true, force: true });
+      return;
+    }
+
+    const asarTarget = path.join(process.resourcesPath, 'app.asar');
+    const asarBackup = asarTarget + '.bak';
+    if (fs.existsSync(asarBackup)) fs.rmSync(asarBackup);
+    if (fs.existsSync(asarTarget)) fs.copyFileSync(asarTarget, asarBackup);
+    fs.copyFileSync(patchAsar, asarTarget);
+    fs.rmSync(patchDir, { recursive: true, force: true });
+
+    pendingUpdateVersion = patchInfo.version;
+  } catch (e) {
+    pendingUpdateVersion = null;
+  }
+}
+
+// ============================================================
+// 应用启动
+// ============================================================
+app.whenReady().then(async () => {
+  if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
+
+  const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
+  app.setPath('userData', electronDataDir);
+
+  core.cleanOldLogs();
+  loadUsedActivations();
+  core.config = core.loadConfig();
+  core.closeAction = (core.config && core.config.closeAction) || null;
+
+  setupIPC();
+  checkPatchUpdate();
+
+  createTray();
+  createFloatWindow();
+  createWindow();
+
+  if (pendingUpdateVersion) {
+    core.mainWindow.webContents.on('did-finish-load', () => {
+      core.sendLog('info', `已更新到 v${pendingUpdateVersion}，重启后生效`);
+      core.mainWindow.webContents.send('update-available', { version: pendingUpdateVersion });
+    });
+  }
+
+  if (core.config && core.config.tableUrl && !core.config.spreadsheetToken) {
+    const m = core.config.tableUrl.match(/\/wiki\/([^/?]+)/);
+    if (m) {
+      core.config.spreadsheetToken = m[1];
+      try { fs.writeFileSync(core.getConfigFile(), JSON.stringify(core.config, null, 2), 'utf-8'); } catch (_) {}
+    }
+  }
+});
+
+app.on('window-all-closed', () => {});
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+});

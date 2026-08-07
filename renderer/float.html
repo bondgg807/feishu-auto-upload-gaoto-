@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    background: transparent;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "Segoe UI", sans-serif;
+    overflow: hidden;
+    user-select: none;
+    height: 100vh;
+  }
+
+  .float {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 52px;
+    padding: 0 16px;
+    border-radius: 26px;
+    background: #1e2026;
+    border: 1px solid rgba(255,255,255,0.10);
+    box-shadow: 0 2px 16px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.06);
+    cursor: pointer;
+    -webkit-app-region: drag;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* 胶囊内进度填充层 */
+  .progress-fill {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 0%;
+    background: rgba(34,197,94,0.25);
+    border-radius: 26px;
+    transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+    z-index: 0;
+  }
+
+  .progress-fill::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 26px;
+    background: linear-gradient(90deg,
+      transparent 0%,
+      rgba(255,255,255,0.06) 40%,
+      rgba(255,255,255,0.12) 50%,
+      rgba(255,255,255,0.06) 60%,
+      transparent 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 2s ease-in-out infinite;
+  }
+
+  @keyframes shimmer {
+    0%   { background-position: 200% 0; }
+    100% { background-position: -100% 0; }
+  }
+
+  .float:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 30px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.10);
+  }
+
+  .float:active {
+    transform: scale(0.96);
+  }
+
+  /* ---- 圆点 ---- */
+  .dot-wrap {
+    position: relative;
+    z-index: 1;
+    width: 22px; height: 22px;
+    flex-shrink: 0;
+    -webkit-app-region: no-drag;
+  }
+
+  .dot-core {
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    transition: background 0.4s ease, box-shadow 0.4s ease;
+  }
+
+  .dot-glow {
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    opacity: 0.35;
+    transition: background 0.4s ease, opacity 0.4s ease;
+  }
+
+  /* 状态颜色 */
+  .state-running .dot-core { background: #22c55e; box-shadow: 0 0 10px rgba(34,197,94,0.6); }
+  .state-running .dot-glow { background: radial-gradient(circle, rgba(34,197,94,0.5) 0%, transparent 70%); }
+
+  .state-error .dot-core   { background: #ef4444; box-shadow: 0 0 10px rgba(239,68,68,0.6); }
+  .state-error .dot-glow   { background: radial-gradient(circle, rgba(239,68,68,0.5) 0%, transparent 70%); }
+
+  .state-stopped .dot-core { background: #6b7280; box-shadow: 0 0 6px rgba(107,114,128,0.3); }
+  .state-stopped .dot-glow { background: transparent; }
+
+  /* 动效 */
+  .state-running .dot-glow { animation: breathe 2.5s ease-in-out infinite; }
+  .state-running.uploading .dot-core { animation: pulse-dot 0.6s ease-in-out infinite; }
+  .state-error .dot-core { animation: blink-red 0.15s ease 3; }
+
+  @keyframes breathe {
+    0%, 100% { opacity: 0.25; transform: scale(0.9); }
+    50%      { opacity: 0.55; transform: scale(1.15); }
+  }
+
+  @keyframes pulse-dot {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.4); }
+  }
+
+  @keyframes blink-red {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.2; }
+  }
+
+  /* 入场 */
+  .float-enter {
+    animation: float-in 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  }
+  @keyframes float-in {
+    from { opacity: 0; transform: scale(0.85) translateY(8px); }
+    to   { opacity: 1; transform: scale(1) translateY(0); }
+  }
+
+  /* ---- 文字 ---- */
+  .text-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    position: relative;
+    z-index: 1;
+  }
+
+  .main-text {
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255,255,255,0.92);
+    letter-spacing: 0.3px;
+    -webkit-app-region: no-drag;
+  }
+
+  .sub-text {
+    font-size: 11px;
+    color: rgba(255,255,255,0.45);
+    -webkit-app-region: no-drag;
+  }
+</style>
+</head>
+<body>
+
+<div id="float" class="float state-stopped float-enter">
+  <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
+  <div class="dot-wrap">
+    <div class="dot-core"></div>
+    <div class="dot-glow"></div>
+  </div>
+  <div class="text-col">
+    <div id="mainText" class="main-text">就绪</div>
+    <div id="subText" class="sub-text"></div>
+  </div>
+</div>
+
+<script>
+  const $float = document.getElementById('float');
+  const $main = document.getElementById('mainText');
+  const $sub = document.getElementById('subText');
+  const $progress = document.getElementById('progressFill');
+
+  let prevState = 'stopped';
+
+  function updateTime() {
+    const now = new Date();
+    const md = `${now.getMonth()+1}.${now.getDate()}`;
+    const hm = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    return `${md} · ${hm}`;
+  }
+
+  window.api.onFloatStatus(({ status, step }) => {
+    $float.classList.remove('state-running', 'state-error', 'state-stopped', 'uploading');
+
+    if (status === 'running') {
+      $float.classList.add('state-running');
+      if (step === '上传中…') $float.classList.add('uploading');
+      else $progress.style.width = '0%'; // 非上传状态重置进度条
+    } else if (status === 'error') {
+      $float.classList.add('state-error');
+    } else {
+      $float.classList.add('state-stopped');
+      $progress.style.width = '0%';
+    }
+
+    $main.textContent = step || (status === 'running' ? '监控中…' : status === 'error' ? '出错' : '就绪');
+    $sub.textContent = status === 'running' ? updateTime() : '';
+
+    // 入场动画
+    if (prevState !== status) {
+      $float.classList.remove('float-enter');
+      void $float.offsetWidth;
+      $float.classList.add('float-enter');
+    }
+    prevState = status;
+  });
+
+  // 上传进度
+  window.api.onFloatProgress(({ pct, text }) => {
+    $progress.style.width = (pct || 0) + '%';
+    $main.textContent = text || $main.textContent;
+  });
+
+  // 每分钟刷新时间
+  setInterval(() => {
+    if (prevState === 'running') $sub.textContent = updateTime();
+  }, 60000);
+
+  // 点击切换主窗口
+  document.querySelector('.float').addEventListener('click', () => {
+    window.api.floatClick();
+  });
+</script>
+</body>
+</html>

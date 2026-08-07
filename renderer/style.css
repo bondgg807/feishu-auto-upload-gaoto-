@@ -1,0 +1,472 @@
+/* ============================================================
+   飞书视频自动上传 - 暗色毛玻璃主题
+   与悬浮窗设计语言统一
+   ============================================================ */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-size: 14px;
+  color: rgba(255,255,255,0.92);
+  background: #1a1d23;
+  user-select: none;
+  overflow: hidden;
+  height: 100vh;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+/* ============================================================
+   头部
+   ============================================================ */
+.header {
+  padding: 10px 20px;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+
+.header-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.header h1 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: rgba(255,255,255,0.92);
+  white-space: nowrap;
+}
+
+.header-date {
+  font-size: 12px;
+  color: rgba(255,255,255,0.35);
+  margin-left: auto;
+}
+
+.status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.06);
+}
+
+.status-sub {
+  font-size: 12px;
+  color: rgba(255,255,255,0.35);
+}
+
+/* 状态圆点 — 和浮窗一致 */
+.status-dot-wrap {
+  position: relative;
+  width: 18px; height: 18px;
+  flex-shrink: 0;
+}
+
+.status-dot-core {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  transition: background 0.4s ease, box-shadow 0.4s ease;
+}
+
+.status-dot-glow {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  opacity: 0.35;
+  transition: background 0.4s ease, opacity 0.4s ease;
+}
+
+/* 状态颜色 */
+.state-running .status-dot-core { background: #22c55e; box-shadow: 0 0 8px rgba(34,197,94,0.5); }
+.state-running .status-dot-glow { background: radial-gradient(circle, rgba(34,197,94,0.45) 0%, transparent 70%); }
+
+.state-error .status-dot-core   { background: #ef4444; box-shadow: 0 0 8px rgba(239,68,68,0.5); }
+.state-error .status-dot-glow   { background: radial-gradient(circle, rgba(239,68,68,0.45) 0%, transparent 70%); }
+
+.state-stopped .status-dot-core { background: #6b7280; box-shadow: 0 0 4px rgba(107,114,128,0.25); }
+.state-stopped .status-dot-glow { background: transparent; }
+
+/* 动效 */
+.state-running .status-dot-glow { animation: breathe 2.5s ease-in-out infinite; }
+.state-running.uploading .status-dot-core { animation: pulse-dot 0.6s ease-in-out infinite; }
+.state-error .status-dot-core { animation: blink-red 0.15s ease 3; }
+
+@keyframes breathe {
+  0%, 100% { opacity: 0.2; transform: scale(0.9); }
+  50%      { opacity: 0.5; transform: scale(1.15); }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.4); }
+}
+
+@keyframes blink-red {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.2; }
+}
+
+.status-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255,255,255,0.85);
+}
+
+/* ============================================================
+   按钮区
+   ============================================================ */
+/* 更新提示条 */
+.update-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 20px;
+  padding: 10px 16px;
+  background: rgba(34,197,94,0.12);
+  border: 1px solid rgba(34,197,94,0.25);
+  border-radius: 8px;
+  color: rgba(255,255,255,0.92);
+  font-size: 13px;
+}
+
+.update-bar-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+#updateBarText {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-update-restart {
+  padding: 5px 14px;
+  font-size: 12px;
+  border-radius: 4px;
+  background: rgba(34,197,94,0.3);
+  color: #22c55e;
+  border: 1px solid rgba(34,197,94,0.3);
+  cursor: pointer;
+  transition: background 0.2s;
+  flex-shrink: 0;
+}
+
+.btn-update-restart:hover {
+  background: rgba(34,197,94,0.45);
+}
+
+.update-bar.hidden {
+  display: none;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 20px;
+  position: relative;
+}
+
+.settings-link {
+  position: absolute;
+  right: 24px;
+  color: rgba(255,255,255,0.25);
+  cursor: pointer;
+  font-size: 18px;
+  transition: color 0.2s ease;
+  line-height: 1;
+}
+.settings-link:hover {
+  color: rgba(255,255,255,0.7);
+}
+
+.btn {
+  display: inline-block;
+  padding: 8px 36px;
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  letter-spacing: 0.5px;
+}
+
+.btn:active {
+  transform: scale(0.96);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 启动按钮 */
+.btn-start {
+  background: rgba(34,197,94,0.15);
+  color: #22c55e;
+  border-color: rgba(34,197,94,0.25);
+}
+.btn-start:hover {
+  background: rgba(34,197,94,0.25);
+  border-color: rgba(34,197,94,0.4);
+}
+
+/* 停止按钮 */
+.btn-stop {
+  background: rgba(239,68,68,0.15);
+  color: #ef4444;
+  border-color: rgba(239,68,68,0.25);
+}
+.btn-stop:hover {
+  background: rgba(239,68,68,0.25);
+  border-color: rgba(239,68,68,0.4);
+}
+
+/* 主操作按钮（激活/确认/保存） */
+.btn-primary {
+  background: rgba(59,130,246,0.2);
+  color: #60a5fa;
+  border-color: rgba(59,130,246,0.3);
+}
+.btn-primary:hover {
+  background: rgba(59,130,246,0.3);
+  border-color: rgba(59,130,246,0.5);
+}
+
+/* ============================================================
+   日志区（可点击展开/收起）
+   ============================================================ */
+.log-container {
+  margin: 0 20px 8px;
+  background: rgba(30,32,38,0.6);
+  border-radius: 12px;
+  border: 1px solid rgba(255,255,255,0.06);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: inset 0 2px 8px rgba(0,0,0,0.15);
+  height: 140px;
+  flex-shrink: 0;
+}
+
+.log-header {
+  padding: 7px 14px;
+  font-size: 11px;
+  color: rgba(255,255,255,0.3);
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+  background: rgba(0,0,0,0.1);
+  letter-spacing: 0.5px;
+  flex-shrink: 0;
+}
+
+.log-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-family: "Consolas", "Courier New", "Cascadia Code", monospace;
+  line-height: 1.9;
+}
+
+/* 暗色滚动条 */
+.log-list::-webkit-scrollbar {
+  width: 5px;
+}
+.log-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.log-list::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,0.1);
+  border-radius: 3px;
+}
+.log-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255,255,255,0.2);
+}
+
+.log-empty {
+  color: rgba(255,255,255,0.2);
+  text-align: center;
+  padding-top: 40px;
+  font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif;
+}
+
+.log-item {
+  padding: 1px 0;
+}
+
+.log-item .time {
+  color: rgba(255,255,255,0.25);
+  margin-right: 8px;
+}
+
+.log-item.type-found   { color: #60a5fa; }
+.log-item.type-info    { color: rgba(255,255,255,0.6); }
+.log-item.type-uploading { color: #f59e0b; }
+.log-item.type-done    { color: #22c55e; font-weight: 600; }
+.log-item.type-skip    { color: rgba(255,255,255,0.3); }
+.log-item.type-warn    { color: #f59e0b; }
+.log-item.type-error   { color: #ef4444; }
+
+/* ============================================================
+   飞书表格 webview
+   ============================================================ */
+.table-container {
+  flex: 1;
+  margin: 0 20px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(255,255,255,0.06);
+  overflow: hidden;
+  min-height: 200px;
+}
+
+.table-view {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #1a1d23;
+}
+
+/* ============================================================
+   弹窗
+   ============================================================ */
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.modal.hidden {
+  display: none;
+}
+
+.modal-box {
+  background: rgba(35,38,45,0.95);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  padding: 28px 32px;
+  border-radius: 16px;
+  width: 420px;
+  border: 1px solid rgba(255,255,255,0.08);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.04);
+}
+
+.modal-box h2 {
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 16px;
+  color: rgba(255,255,255,0.92);
+  letter-spacing: 0.3px;
+}
+
+.modal-box p {
+  font-size: 13px;
+  color: rgba(255,255,255,0.5);
+  margin-bottom: 10px;
+}
+
+.modal-box p:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.modal-box input[type="text"] {
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 14px;
+  background: rgba(0,0,0,0.25);
+  color: rgba(255,255,255,0.9);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 8px;
+  outline: none;
+  margin-bottom: 8px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.modal-box input[type="text"]::placeholder {
+  color: rgba(255,255,255,0.25);
+}
+
+.modal-box input[type="text"]:focus {
+  border-color: rgba(59,130,246,0.5);
+  box-shadow: 0 0 0 3px rgba(59,130,246,0.12);
+}
+
+.modal-box input[type="checkbox"] {
+  accent-color: #3b82f6;
+  width: 15px; height: 15px;
+  cursor: pointer;
+}
+
+.modal-box .btn {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.modal-buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.modal-buttons .btn {
+  flex: 1;
+}
+
+.error-text {
+  color: #ef4444;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.error-text.hidden {
+  display: none;
+}
+
+.dir-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dir-row input {
+  flex: 1;
+  margin-bottom: 0 !important;
+}
+
+.btn-small {
+  padding: 8px 14px !important;
+  font-size: 13px !important;
+  width: auto !important;
+  white-space: nowrap;
+  background: rgba(255,255,255,0.08) !important;
+  color: rgba(255,255,255,0.7) !important;
+  border-color: rgba(255,255,255,0.1) !important;
+}
+.btn-small:hover {
+  background: rgba(255,255,255,0.14) !important;
+  color: rgba(255,255,255,0.9) !important;
+}

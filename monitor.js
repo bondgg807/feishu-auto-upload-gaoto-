@@ -1,0 +1,263 @@
+/**
+ * 监控模块 — 文件发现、重命名、稳定性检测、主循环
+ */
+'use strict';
+
+const path = require('path');
+const fs = require('fs');
+const {
+  CONFIG, sleep, sendLog, sendStatus, sendFloatStatus,
+  getTodayMD, getDatePrefix, getTodayDir, createDailyFolders,
+  isVideoFile, isUuidTempFile, saveState,
+} = require('./core');
+const { ensureBrowser, healthCheck } = require('./browser');
+const { uploadOneFile, clearTableRows } = require('./upload');
+
+// ============================================================
+// 文件重命名
+// ============================================================
+function renameIfNeeded(filePath, datePrefix) {
+  const core = require('./core');
+  const dirName = path.dirname(filePath);
+  const baseName = path.basename(filePath);
+
+  if (/^\d{4}-[^-]+-/.test(baseName)) return filePath;
+  if (baseName.startsWith(datePrefix + '-')) return filePath;
+  if (/修改|迭代|修复/.test(baseName)) return filePath;
+
+  const userName = (core.config && core.config.userName) || 'gzd';
+  const newName = `${datePrefix}-${userName}-${baseName}`;
+  const newPath = path.join(dirName, newName);
+
+  for (let retry = 0; retry < 5; retry++) {
+    try {
+      fs.renameSync(filePath, newPath);
+      sendLog('info', `  重命名: ${baseName} → ${newName}`);
+      return newPath;
+    } catch (e) {
+      if (e.code === 'ENOENT') {
+        sendLog('warn', `  重命名跳过: 文件已不存在 (${baseName})`);
+        return null;
+      }
+      if (e.code === 'EBUSY' && retry < 4) {
+        sendLog('warn', `  重命名被锁，等待重试... (${retry + 1}/5)`);
+        const end = Date.now() + 3000;
+        while (Date.now() < end) { /* wait */ }
+      } else {
+        sendLog('error', `  重命名失败: ${e.message}`);
+        return filePath;
+      }
+    }
+  }
+  return filePath;
+}
+
+// ============================================================
+// 文件稳定性检测
+// ============================================================
+async function waitForStable(filePath, maxWaitMs = 15000) {
+  const core = require('./core');
+  const checkInterval = 1000;
+  let lastSize = -1;
+  let stableCount = 0;
+  const requiredStable = 3;
+
+  for (let elapsed = 0; elapsed < maxWaitMs; elapsed += checkInterval) {
+    if (core.stopRequested) return false;
+    await sleep(checkInterval);
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.size === lastSize && stat.size > 0) {
+        stableCount++;
+        if (stableCount >= requiredStable) return true;
+      } else {
+        stableCount = 0;
+        lastSize = stat.size;
+      }
+    } catch (_) {
+      stableCount = 0;
+    }
+  }
+  return true;
+}
+
+// ============================================================
+// 文件发现
+// ============================================================
+function findVideoFiles(dir) {
+  const results = [];
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        results.push(...findVideoFiles(full));
+      } else if (entry.isFile() && isVideoFile(full)) {
+        if (isUuidTempFile(full)) continue;
+        results.push(full);
+      }
+    }
+  } catch (_) {}
+  return results;
+}
+
+// ============================================================
+// 监控主循环
+// ============================================================
+async function monitorLoop() {
+  const core = require('./core');
+  let currentDate = getTodayMD();
+
+  while (!core.stopRequested) {
+    try {
+      const today = getTodayMD();
+
+      if (today !== currentDate) {
+        sendLog('info', `日期变更: ${currentDate} → ${today}`);
+        const prevNextRow = core.state.nextRow;
+
+        const todayDir = getTodayDir();
+        if (!fs.existsSync(todayDir)) {
+          try {
+            fs.mkdirSync(todayDir, { recursive: true });
+            sendLog('info', `已创建当天文件夹: 成品/${today}`);
+          } catch (e) {
+            sendLog('error', `创建文件夹失败: ${e.message}`);
+          }
+        }
+        if (core.config && core.config.rawDir) {
+          const rawDir = path.join(core.config.rawDir, today);
+          if (fs.existsSync(rawDir)) {
+            sendLog('info', `当天文件夹已存在: 原始素材/${today}`);
+          } else {
+            try {
+              fs.mkdirSync(rawDir, { recursive: true });
+              sendLog('info', `已创建当天文件夹: 原始素材/${today}`);
+            } catch (e) {
+              sendLog('error', `创建文件夹失败: ${e.message}`);
+            }
+          }
+        }
+        createDailyFolders();
+
+        if (core.config && core.config.clearPreviousRows && prevNextRow > 2) {
+          try {
+            await clearTableRows(2, prevNextRow - 1);
+          } catch (e) {
+            sendLog('warn', `清除往期行失败: ${e.message}`);
+          }
+        }
+
+        currentDate = today;
+        core.state.keywords = {};
+        core.state.keywordOrder = [];
+        core.state.nextRow = 2;
+        core.state.processedFiles = {};
+        core.state.lastDate = today;
+        saveState(core.state);
+      }
+
+      const todayDir = getTodayDir();
+      if (fs.existsSync(todayDir)) {
+        const datePrefix = getDatePrefix();
+        const files = findVideoFiles(todayDir);
+
+        for (const filePath of files) {
+          if (core.stopRequested) break;
+
+          let actualPath = renameIfNeeded(filePath, datePrefix);
+          if (actualPath === null) continue;
+          const normPath = actualPath.replace(/\\/g, '/');
+
+          if (core.state.processedFiles[normPath]) {
+            if (core.state.processedFiles[normPath].skipped) {
+              if (core.state.processedFiles[normPath].reason === 'classify_failed') {
+                continue;
+              }
+              delete core.state.processedFiles[normPath];
+            } else {
+              try {
+                const mtime = fs.statSync(actualPath).mtimeMs;
+                const lastSeen = core.seen[actualPath];
+                core.seen[actualPath] = mtime;
+                if (lastSeen && mtime > lastSeen) {
+                  sendLog('found', `文件更新: ${path.basename(actualPath)}`);
+                  if (core.stopRequested) break;
+                  const prevCell = core.state.processedFiles[normPath].cell;
+                  const result = await uploadOneFile(actualPath, prevCell);
+                  if (result.success) {
+                    core.state.processedFiles[normPath] = {
+                      keyword: result.cls.keyword, variant: result.cls.variant,
+                      platform: result.cls.platform, cell: result.cell,
+                      uploadedAt: new Date().toISOString(),
+                    };
+                    const kw = core.state.keywords[result.cls.keyword];
+                    if (kw) kw.variants[result.cls.variant][result.cls.col] = normPath;
+                    saveState(core.state);
+                  }
+                }
+              } catch (_) {}
+              continue;
+            }
+          }
+
+          const todayCount = Object.values(core.state.processedFiles).filter(r => !r.skipped).length + 1;
+          sendLog('found', `发现 (第 ${todayCount} 个): ${path.basename(actualPath)}`);
+          sendFloatStatus('running', `上传中 (${todayCount})`);
+          await waitForStable(actualPath);
+          if (core.stopRequested) break;
+
+          const result = await uploadOneFile(actualPath);
+          if (result.success) {
+            const kw = core.state.keywords[result.cls.keyword];
+            if (kw) kw.variants[result.cls.variant][result.cls.col] = normPath;
+            core.state.processedFiles[normPath] = {
+              keyword: result.cls.keyword,
+              variant: result.cls.variant,
+              platform: result.cls.platform,
+              cell: result.cell,
+              uploadedAt: new Date().toISOString(),
+            };
+            saveState(core.state);
+          } else {
+            core.state.processedFiles[normPath] = {
+              skipped: true,
+              reason: result.reason,
+              scannedAt: new Date().toISOString(),
+            };
+            saveState(core.state);
+          }
+
+          try { core.seen[actualPath] = fs.statSync(actualPath).mtimeMs; } catch (_) {}
+        }
+      }
+    } catch (e) {
+      sendLog('error', `监控异常: ${e.message}`);
+      try { await ensureBrowser(); } catch (_) {}
+    }
+
+    for (let i = 0; i < CONFIG.pollInterval; i++) {
+      if (core.stopRequested) break;
+      await sleep(1000);
+    }
+
+    if (core.monitoring && !core.stopRequested) {
+      await healthCheck();
+    }
+  }
+
+  // 清理
+  if (core.playwrightCtx.app) {
+    try { await core.playwrightCtx.app.close(); } catch (_) {}
+    core.playwrightCtx = { app: null, page: null };
+  }
+  const browser = require('./browser');
+  if (browser.tableView) {
+    core.mainWindow.contentView.removeChildView(browser.tableView);
+    browser.tableView = null;
+  }
+  sendLog('info', '监控已停止');
+  sendStatus(false);
+}
+
+module.exports = { renameIfNeeded, waitForStable, findVideoFiles, monitorLoop };

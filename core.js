@@ -1,0 +1,270 @@
+/**
+ * 核心模块 — 配置、全局状态、工具函数、日志、配置/状态管理
+ */
+'use strict';
+
+const path = require('path');
+const fs = require('fs');
+
+// ============================================================
+// 全局状态（由 main.js 在创建窗口后赋值）
+// ============================================================
+let mainWindow = null;
+let floatWindow = null;
+let tray = null;
+let monitoring = false;
+let stopRequested = false;
+let playwrightCtx = { app: null, page: null };
+let config = null;
+let closeAction = null;
+
+let state = null;
+let seen = {};
+
+// 从 main.js 引用 app 对象（用于 isPackaged 判断）
+let _app = null;
+function setApp(app) { _app = app; }
+
+// ============================================================
+// 配置
+// ============================================================
+const CONFIG = {
+  get dataDir() {
+    if (_app && _app.isPackaged) {
+      return path.join(_app.getPath('userData'), '..', 'data');
+    }
+    return path.join(__dirname, 'data');
+  },
+  pollInterval: 3,
+  maxRetries: 3,
+  retryDelays: [10, 30, 60],
+  selectors: {
+    cellInput: 'input.ud__native-input',
+    dropCanvas: 'canvas.faster-single-canvas',
+    tempFileId: '__temp_upload__',
+  },
+  videoExts: new Set(['.mp4', '.mov', '.avi', '.mkv', '.webm', '.flv', '.wmv']),
+};
+
+// ============================================================
+// 工具函数
+// ============================================================
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
+function getTodayMD() {
+  const now = new Date();
+  return `${now.getMonth() + 1}.${now.getDate()}`;
+}
+
+function getDatePrefix() {
+  const now = new Date();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${m}${d}`;
+}
+
+function getTodayDir() {
+  const dir = (config && config.productDir) || '';
+  return path.join(dir, getTodayMD());
+}
+
+function createDailyFolders() {
+  const today = getTodayMD();
+  const rawDir = path.join((config && config.rawDir) || '', today);
+  const productDir = path.join((config && config.productDir) || '', today);
+
+  if (config && config.rawDir) {
+    for (const sub of ['前贴', 'ai']) {
+      const subDir = path.join(rawDir, sub);
+      if (fs.existsSync(subDir)) {
+        sendLog('info', `  子文件夹已存在: 原始素材/${today}/${sub}`);
+      } else {
+        try {
+          fs.mkdirSync(subDir, { recursive: true });
+          sendLog('info', `  已创建子文件夹: 原始素材/${today}/${sub}`);
+        } catch (e) {
+          sendLog('warn', `  创建子文件夹失败 ${subDir}: ${e.message}`);
+        }
+      }
+    }
+  }
+
+  const modifyDir = path.join(productDir, '修改');
+  if (fs.existsSync(modifyDir)) {
+    sendLog('info', `  子文件夹已存在: 成品/${today}/修改`);
+  } else {
+    try {
+      fs.mkdirSync(modifyDir, { recursive: true });
+      sendLog('info', `  已创建子文件夹: 成品/${today}/修改`);
+    } catch (e) {
+      sendLog('warn', `  创建子文件夹失败 ${modifyDir}: ${e.message}`);
+    }
+  }
+}
+
+function isVideoFile(filePath) {
+  return CONFIG.videoExts.has(path.extname(filePath).toLowerCase());
+}
+
+function isUuidTempFile(filePath) {
+  const base = path.basename(filePath);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\./i.test(base);
+}
+
+function getStateFile() {
+  return path.join(CONFIG.dataDir, 'auto_upload_state.json');
+}
+
+function getLogFile() {
+  const date = new Date().toISOString().slice(0, 10);
+  return path.join(CONFIG.dataDir, `auto_upload_${date}.log`);
+}
+
+function cleanOldLogs() {
+  const now = Date.now();
+  const maxAge = 3 * 24 * 60 * 60 * 1000;
+  try {
+    const files = fs.readdirSync(CONFIG.dataDir);
+    for (const f of files) {
+      if (!f.startsWith('auto_upload_') || !f.endsWith('.log')) continue;
+      const full = path.join(CONFIG.dataDir, f);
+      try {
+        const stat = fs.statSync(full);
+        if (now - stat.mtimeMs > maxAge) {
+          fs.unlinkSync(full);
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+function getConfigFile() {
+  return path.join(CONFIG.dataDir, 'config.json');
+}
+
+function getTableConfig() {
+  return {
+    spreadsheetToken: (config && config.spreadsheetToken) || '',
+    sheetId: (config && config.sheetId) || '',
+    tableUrl: (config && config.tableUrl) || '',
+  };
+}
+
+// ============================================================
+// 日志 & 状态推送
+// ============================================================
+function sendFloatStatus(status, step) {
+  if (floatWindow && !floatWindow.isDestroyed()) {
+    floatWindow.show();
+    floatWindow.webContents.send('float-status-update', { status, step });
+  }
+}
+
+function sendLog(type, message) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('log-message', { type, message });
+  }
+  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const line = `[${ts}] ${message}`;
+  try { fs.appendFileSync(getLogFile(), line + '\n'); } catch (_) {}
+
+  if (type === 'uploading') sendFloatStatus('running', '上传中…');
+  else if (type === 'error') sendFloatStatus('error', '出错');
+  else if (type === 'done' || type === 'skip' || type === 'found') sendFloatStatus('running', '监控中…');
+}
+
+function sendStatus(running) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('status-changed', { running });
+  }
+  if (running) sendFloatStatus('running', '监控中…');
+  else sendFloatStatus('stopped', '');
+}
+
+function sendFloatProgress(pct, text) {
+  if (floatWindow && !floatWindow.isDestroyed()) {
+    floatWindow.webContents.send('float-progress-update', { pct, text });
+  }
+}
+
+// ============================================================
+// 配置管理
+// ============================================================
+function loadConfig() {
+  try {
+    if (fs.existsSync(getConfigFile())) {
+      return JSON.parse(fs.readFileSync(getConfigFile(), 'utf-8'));
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function saveConfig(cfg) {
+  try {
+    if (cfg.tableUrl && !cfg.spreadsheetToken) {
+      const tokenMatch = cfg.tableUrl.match(/\/wiki\/([^/?]+)/);
+      if (tokenMatch) cfg.spreadsheetToken = tokenMatch[1];
+    }
+    if (!fs.existsSync(CONFIG.dataDir)) fs.mkdirSync(CONFIG.dataDir, { recursive: true });
+    fs.writeFileSync(getConfigFile(), JSON.stringify(cfg, null, 2), 'utf-8');
+    config = cfg;
+    return true;
+  } catch (e) {
+    sendLog('error', `配置保存失败: ${e.message}`);
+    return false;
+  }
+}
+
+// ============================================================
+// 状态管理
+// ============================================================
+function loadState() {
+  try {
+    if (fs.existsSync(getStateFile())) {
+      const s = JSON.parse(fs.readFileSync(getStateFile(), 'utf-8'));
+      return s;
+    }
+  } catch (e) {
+    sendLog('error', `状态文件读取失败，从头开始: ${e.message}`);
+  }
+  return {
+    version: 1,
+    keywords: {},
+    keywordOrder: [],
+    nextRow: 2,
+    processedFiles: {},
+    lastDate: getTodayMD(),
+  };
+}
+
+function saveState(s) {
+  try {
+    if (!fs.existsSync(CONFIG.dataDir)) fs.mkdirSync(CONFIG.dataDir, { recursive: true });
+    const sf = getStateFile();
+    if (fs.existsSync(sf)) fs.copyFileSync(sf, sf + '.bak');
+    fs.writeFileSync(sf, JSON.stringify(s, null, 2), 'utf-8');
+  } catch (e) {
+    sendLog('error', `状态保存失败: ${e.message}`);
+  }
+}
+
+module.exports = {
+  get mainWindow() { return mainWindow; }, set mainWindow(v) { mainWindow = v; },
+  get floatWindow() { return floatWindow; }, set floatWindow(v) { floatWindow = v; },
+  get tray() { return tray; }, set tray(v) { tray = v; },
+  get monitoring() { return monitoring; }, set monitoring(v) { monitoring = v; },
+  get stopRequested() { return stopRequested; }, set stopRequested(v) { stopRequested = v; },
+  get playwrightCtx() { return playwrightCtx; },
+  set playwrightCtx(v) { playwrightCtx = v; },
+  get config() { return config; }, set config(v) { config = v; },
+  get closeAction() { return closeAction; }, set closeAction(v) { closeAction = v; },
+  get state() { return state; }, set state(v) { state = v; },
+  get seen() { return seen; }, set seen(v) { seen = v; },
+  setApp,
+  CONFIG, sleep, getTodayMD, getDatePrefix, getTodayDir, createDailyFolders,
+  isVideoFile, isUuidTempFile, getStateFile, getLogFile, cleanOldLogs, getConfigFile, getTableConfig,
+  sendLog, sendStatus, sendFloatProgress, sendFloatStatus,
+  loadConfig, saveConfig, loadState, saveState,
+};

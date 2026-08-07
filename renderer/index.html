@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>飞书视频自动上传</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- 激活弹窗 -->
+  <div id="activationModal" class="modal hidden">
+    <div class="modal-box">
+      <h2>激活程序</h2>
+      <p>请输入激活码（由管理员提供）：</p>
+      <input type="text" id="activationInput" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19" autofocus>
+      <div id="activationError" class="error-text hidden"></div>
+      <button id="activationBtn" class="btn btn-primary">激活</button>
+    </div>
+  </div>
+
+  <!-- 首次使用弹窗 -->
+  <div id="firstRunModal" class="modal hidden">
+    <div class="modal-box">
+      <h2>首次使用</h2>
+      <p>请输入你的名字（用于文件命名）：</p>
+      <input type="text" id="nameInput" placeholder="例如：zhangsan" maxlength="20" autofocus>
+      <div id="nameError" class="error-text hidden">名字不能为空</div>
+      <p>请粘贴飞书表格地址：</p>
+      <input type="text" id="urlInput" placeholder="从浏览器地址栏复制飞书表格链接" maxlength="500">
+      <div id="urlError" class="error-text hidden">地址不能为空</div>
+      <p>成品目录（上传视频存放的目录）：</p>
+      <div class="dir-row">
+        <input type="text" id="productDirInput" placeholder="选择成品目录" maxlength="200">
+        <button id="productDirBrowseBtn" class="btn btn-small">浏览</button>
+      </div>
+      <div id="productDirError" class="error-text hidden">成品目录不能为空</div>
+      <p>原始素材目录（可选，前贴/AI 素材存放的目录）：</p>
+      <div class="dir-row">
+        <input type="text" id="rawDirInput" placeholder="选择原始素材目录" maxlength="200">
+        <button id="rawDirBrowseBtn" class="btn btn-small">浏览</button>
+      </div>
+      <div id="rawDirError" class="error-text hidden">原始素材目录不能为空</div>
+      <button id="nameConfirmBtn" class="btn btn-primary">确认</button>
+    </div>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-box">
+      <h2>设置</h2>
+      <p>名字（影响文件命名）：</p>
+      <input type="text" id="settingsNameInput" placeholder="例如：zhangsan" maxlength="20">
+      <div id="settingsNameError" class="error-text hidden">名字不能为空</div>
+      <p>飞书表格地址：</p>
+      <input type="text" id="settingsUrlInput" placeholder="从浏览器地址栏复制" maxlength="500">
+      <div id="settingsUrlError" class="error-text hidden">地址不能为空</div>
+      <p>成品目录：</p>
+      <div class="dir-row">
+        <input type="text" id="settingsProductDirInput" placeholder="选择成品目录" maxlength="200">
+        <button id="settingsProductDirBrowseBtn" class="btn btn-small">浏览</button>
+      </div>
+      <p>原始素材目录（可选）：</p>
+      <div class="dir-row">
+        <input type="text" id="settingsRawDirInput" placeholder="选择原始素材目录" maxlength="200">
+        <button id="settingsRawDirBrowseBtn" class="btn btn-small">浏览</button>
+      </div>
+      <p>
+        <input type="checkbox" id="settingsClearRows">
+        <span>每天启动时自动清除表格往期行</span>
+      </p>
+      <div class="modal-buttons">
+        <button id="settingsCancelBtn" class="btn">取消</button>
+        <button id="settingsSaveBtn" class="btn btn-primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="app">
+    <!-- 头部 -->
+    <div class="header">
+      <div class="header-row">
+        <h1>飞书视频自动上传</h1>
+        <div id="statusBar" class="status-bar state-stopped">
+          <div class="status-dot-wrap">
+            <div class="status-dot-core"></div>
+            <div class="status-dot-glow"></div>
+          </div>
+          <span id="statusText" class="status-text">已停止</span>
+        </div>
+        <span id="statusSub" class="status-sub"></span>
+        <span id="headerDate" class="header-date"></span>
+      </div>
+    </div>
+
+    <!-- 更新提示条 -->
+    <div id="updateBar" class="update-bar hidden">
+      <span class="update-bar-icon">&#9889;</span>
+      <span id="updateBarText">发现新版本</span>
+      <button id="updateRestartBtn" class="btn btn-update-restart">立即重启</button>
+    </div>
+
+    <!-- 按钮区 -->
+    <div class="controls">
+      <button id="toggleBtn" class="btn btn-start">启动</button>
+      <span id="settingsLink" class="settings-link">&#9881;</span>
+    </div>
+
+    <!-- 日志区（可点击展开/收起） -->
+    <div class="log-container" id="logContainer">
+      <div class="log-header">上传日志</div>
+      <div id="logList" class="log-list">
+        <div class="log-empty">点击「启动」开始监控</div>
+      </div>
+    </div>
+
+    <!-- 飞书表格（由主进程 WebContentsView 嵌入） -->
+    <div id="tableMount" class="table-container"></div>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
