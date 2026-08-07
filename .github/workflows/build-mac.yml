@@ -16,7 +16,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install dependencies
         run: npm install
@@ -26,13 +26,19 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
+      - name: Copy artifacts to workspace
+        run: |
+          mkdir -p release
+          cp ../auto_upload_app_v1.5_dist/mac/*.dmg release/ 2>/dev/null || true
+          cp ../auto_upload_app_v1.5_dist/mac/*.zip release/ 2>/dev/null || true
+          cp ../auto_upload_app_v1.5_dist/mac/*.app release/ 2>/dev/null || true
+          ls -la release/
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: "v1.5.${{ github.run_number }}"
-          files: |
-            ../auto_upload_app_v1.5_dist/mac/*.dmg
-            ../auto_upload_app_v1.5_dist/mac/*.zip
+          files: release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
