@@ -18,6 +18,11 @@ const monitor = require('./monitor');
 app.commandLine.appendSwitch('remote-debugging-port', '9222');
 core.setApp(app);
 
+// setPath 必须在 app.whenReady() 之前调用
+if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
+const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
+app.setPath('userData', electronDataDir);
+
 // ============================================================
 // 激活码校验
 // ============================================================
@@ -256,6 +261,8 @@ function createWindow() {
 
   core.mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   core.mainWindow.setMenuBarVisibility(false);
+  core.mainWindow.show();
+  core.mainWindow.focus();
 
   core.mainWindow.on('closed', () => { core.mainWindow = null; });
 
@@ -483,11 +490,6 @@ function checkPatchUpdate() {
 // 应用启动
 // ============================================================
 app.whenReady().then(async () => {
-  if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
-
-  const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
-  app.setPath('userData', electronDataDir);
-
   core.cleanOldLogs();
   loadUsedActivations();
   core.config = core.loadConfig();
