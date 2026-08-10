@@ -28,9 +28,7 @@
     "extraResources": [],
     "mac": {
       "category": "public.app-category.utilities",
-      "target": ["dmg", "zip"],
-      "identity": "-",
-      "hardenedRuntime": false
+      "target": ["dmg", "zip"]
     }
   },
   "dependencies": {
