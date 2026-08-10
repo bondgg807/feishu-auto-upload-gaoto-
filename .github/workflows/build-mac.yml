@@ -54,16 +54,18 @@ jobs:
           chmod +x "$MAC_DIR/首次使用.command"
 
           # ditto 打包（保留 symlink 和签名元数据，避免 zip 损坏 .app）
-          mkdir -p /tmp/pkg
-          cp -R "$MAC_DIR/飞书自动上传.app" /tmp/pkg/
-          cp "$MAC_DIR/首次使用.command" /tmp/pkg/
-          ditto -ck --sequesterRsrc --keepParent /tmp/pkg "$GITHUB_WORKSPACE/飞书自动上传-mac.zip"
+          PKG_DIR="/tmp/飞书自动上传-mac"
+          rm -rf "$PKG_DIR"
+          mkdir -p "$PKG_DIR"
+          cp -R "$MAC_DIR/飞书自动上传.app" "$PKG_DIR/"
+          cp "$MAC_DIR/首次使用.command" "$PKG_DIR/"
+          ditto -ck --sequesterRsrc --keepParent "$PKG_DIR" "$GITHUB_WORKSPACE/飞书自动上传-mac.zip"
 
           # 验证：解压后签名是否完整
           mkdir -p /tmp/verify
           ditto -xk "$GITHUB_WORKSPACE/飞书自动上传-mac.zip" /tmp/verify
-          codesign --verify --deep --strict /tmp/verify/pkg/飞书自动上传.app 2>&1 && echo "签名验证通过" || echo "签名验证未通过（ad-hoc 签名是预期的）"
-          rm -rf /tmp/verify /tmp/pkg
+          codesign --verify --deep --strict "/tmp/verify/飞书自动上传-mac/飞书自动上传.app" 2>&1 && echo "签名验证通过" || echo "签名验证未通过（ad-hoc 签名是预期的）"
+          rm -rf /tmp/verify "$PKG_DIR"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
