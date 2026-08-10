@@ -31,7 +31,7 @@ function setApp(app) { _app = app; }
 const CONFIG = {
   get dataDir() {
     if (_app && _app.isPackaged) {
-      return path.join(_app.getPath('userData'), '..', 'data');
+      return path.join(_app.getPath('appData'), '飞书自动上传', 'data');
     }
     return path.join(__dirname, 'data');
   },
