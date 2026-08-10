@@ -46,7 +46,12 @@ jobs:
           fi
           echo "App: $APP"
 
-          # 复制首次使用脚本
+          # 移除隔离标记 + ad-hoc 签名（避免 "已损坏" 提示）
+          xattr -cr "$APP" 2>/dev/null || true
+          codesign --force --deep -s - "$APP"
+          echo "已签名: $APP"
+
+          # 复制首次使用脚本（备用）
           cp "$GITHUB_WORKSPACE/首次使用.command" "$MAC_DIR/"
 
           # zip 打包
