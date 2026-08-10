@@ -30,7 +30,7 @@ function setApp(app) { _app = app; }
 // ============================================================
 const CONFIG = {
   get dataDir() {
-    if (_app && _app.isPackaged) {
+    if (_app && __dirname.includes('.asar')) {
       return path.join(_app.getPath('appData'), '飞书自动上传', 'data');
     }
     return path.join(__dirname, 'data');
