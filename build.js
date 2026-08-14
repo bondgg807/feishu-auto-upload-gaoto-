@@ -8,7 +8,6 @@
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
-const JavaScriptObfuscator = require('javascript-obfuscator');
 
 const isPatch = process.argv.includes('--patch');
 
@@ -31,38 +30,11 @@ if (fs.existsSync(distDir)) {
 }
 console.log('');
 
-// 混淆 preload.js
-const filesToObfuscate = ['preload.js'];
-
-for (const file of filesToObfuscate) {
-  const srcPath = path.join(__dirname, file);
-  const bakPath = path.join(__dirname, file + '.bak');
-
-  if (!fs.existsSync(bakPath)) {
-    fs.copyFileSync(srcPath, bakPath);
-    console.log(`备份: ${file} → ${file}.bak`);
-  }
-
-  const code = fs.readFileSync(srcPath, 'utf-8');
-  const result = JavaScriptObfuscator.obfuscate(code, {
-    compact: true,
-    controlFlowFlattening: true,
-    controlFlowFlatteningThreshold: 0.5,
-    deadCodeInjection: true,
-    deadCodeInjectionThreshold: 0.3,
-    stringArray: false,
-    renameGlobals: false,
-    target: 'node',
-  });
-
-  fs.writeFileSync(srcPath, result.getObfuscatedCode());
-  console.log(`混淆: ${file} (${(code.length / 1024).toFixed(1)}KB → ${(result.getObfuscatedCode().length / 1024).toFixed(1)}KB)`);
-}
-
-// 打包
-console.log(`\n打包${isPatch ? ' app.asar' : ' exe'}...`);
+// 打包（macOS 上交叉构建 x64，兼容 Intel Mac）
+console.log(`\n打包${isPatch ? ' app.asar' : ' app'}...`);
+const archFlag = process.platform === 'darwin' ? '--x64' : '';
 try {
-  execSync('npx electron-builder --dir', {
+  execSync(`npx electron-builder --dir ${archFlag}`, {
     cwd: __dirname,
     stdio: 'inherit',
     env: { ...process.env, ELECTRON_MIRROR: 'https://npmmirror.com/mirrors/electron/' },
@@ -73,17 +45,6 @@ try {
   const msg = e.message || '';
   if (!msg.includes('exit status 2') && !msg.includes('ETIMEDOUT')) {
     console.error('打包失败:', msg);
-  }
-}
-
-// 恢复 preload.js 原文件
-for (const file of filesToObfuscate) {
-  const srcPath = path.join(__dirname, file);
-  const bakPath = path.join(__dirname, file + '.bak');
-  if (fs.existsSync(bakPath)) {
-    fs.copyFileSync(bakPath, srcPath);
-    fs.unlinkSync(bakPath);
-    console.log(`恢复: ${file}`);
   }
 }
 
@@ -131,12 +92,7 @@ if (isPatch) {
   console.log(`  patch.json`);
   console.log(`\n→ 将 patch/ 文件夹发给用户，放到 exe 同级目录即可`);
 
-  // 清理临时构建目录
-  const fullOutputDir = path.resolve(outputDir);
-  if (fs.existsSync(fullOutputDir)) {
-    fs.rmSync(fullOutputDir, { recursive: true, force: true });
-    console.log(`清理: ${outputDir}/`);
-  }
+  // 保留构建输出目录（可能包含完整打包文件），不做清理
 }
 
 console.log(`\n=== ${isPatch ? '补丁' : ''}构建完成 ===`);

@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   build:
-    # macos-13 = Intel 芯片 runner，构建 x64 版本（兼容 Intel Mac）
-    runs-on: macos-13
+    # arm64 runner 交叉构建 x64 版本（Electron 无需编译，可直接产出 x64）
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
