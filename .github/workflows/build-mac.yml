@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # macos-13 = Intel 芯片 runner，构建 x64 版本（兼容 Intel Mac）
+    runs-on: macos-13
 
     steps:
       - name: Checkout
@@ -56,28 +57,28 @@ jobs:
           chmod +x "$MAC_DIR/首次使用.command"
 
           # ditto 打包（保留 symlink 和签名元数据，避免 zip 损坏 .app）
-          PKG_DIR="/tmp/飞书自动上传-mac"
+          PKG_DIR="/tmp/飞书自动上传-mac-x64"
           rm -rf "$PKG_DIR"
           mkdir -p "$PKG_DIR"
           cp -R "$MAC_DIR/飞书自动上传.app" "$PKG_DIR/"
           cp "$MAC_DIR/首次使用.command" "$PKG_DIR/"
-          ditto -ck --sequesterRsrc --keepParent "$PKG_DIR" "$GITHUB_WORKSPACE/飞书自动上传-mac.zip"
+          ditto -ck --sequesterRsrc --keepParent "$PKG_DIR" "$GITHUB_WORKSPACE/飞书自动上传-mac-x64-Intel.zip"
 
           # 验证：解压后签名是否完整
           mkdir -p /tmp/verify
-          ditto -xk "$GITHUB_WORKSPACE/飞书自动上传-mac.zip" /tmp/verify
-          codesign --verify --deep --strict "/tmp/verify/飞书自动上传-mac/飞书自动上传.app" 2>&1 && echo "签名验证通过" || echo "签名验证未通过（ad-hoc 签名是预期的）"
+          ditto -xk "$GITHUB_WORKSPACE/飞书自动上传-mac-x64-Intel.zip" /tmp/verify
+          codesign --verify --deep --strict "/tmp/verify/飞书自动上传-mac-x64/飞书自动上传.app" 2>&1 && echo "签名验证通过" || echo "签名验证未通过（ad-hoc 签名是预期的）"
           rm -rf /tmp/verify "$PKG_DIR"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 飞书自动上传-mac
-          path: 飞书自动上传-mac.zip
+          name: 飞书自动上传-mac-x64-Intel
+          path: 飞书自动上传-mac-x64-Intel.zip
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: "v1.5.${{ github.run_number }}"
-          files: 飞书自动上传-mac.zip
+          name: "v1.5.${{ github.run_number }} (Intel x64)"
+          files: 飞书自动上传-mac-x64-Intel.zip
