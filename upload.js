@@ -24,8 +24,9 @@ function classifyFile(filePath) {
     platform = 'IP';
     col = 'D';
   } else {
-    sendLog('warn', `  无法判断平台: ${baseName}`);
-    return null;
+    // 无平台标识时默认放 D 列
+    platform = '未标记';
+    col = 'D';
   }
 
   const variantMatch = clean.match(/【([A-C])】/);
