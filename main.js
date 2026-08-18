@@ -454,22 +454,47 @@ function setupIPC() {
 // ============================================================
 let pendingUpdateVersion = null;
 
-function checkPatchUpdate() {
-  if (!app.isPackaged) return;
-
-  const exeDir = path.dirname(process.execPath);
-  const patchDir = path.join(exeDir, 'patch');
-  const patchAsar = path.join(patchDir, 'app.asar');
-  const patchJson = path.join(patchDir, 'patch.json');
-
-  if (!fs.existsSync(patchAsar) || !fs.existsSync(patchJson)) return;
-
+function safeRmDir(dir) {
   try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch (_) {
+    // 逐个删文件再删目录
+    try {
+      for (const f of fs.readdirSync(dir)) {
+        try { fs.rmSync(path.join(dir, f), { force: true }); } catch (_) {}
+      }
+      fs.rmdirSync(dir);
+    } catch (_) {
+      // 改名兜底，下次不会被检测到
+      try { fs.renameSync(dir, dir + '.old'); } catch (_) {}
+    }
+  }
+}
+
+function checkPatchUpdate() {
+  // Electron 修补过的 fs 在 asar 目录操作时会持锁，必须先关闭
+  process.noAsar = true;
+  try {
+    let patchDir;
+    if (process.platform === 'darwin') {
+      // Mac: process.execPath = .../飞书自动上传.app/Contents/MacOS/飞书自动上传
+      // patch 放在 .app 包体同级目录，用户可直接看到
+      const contentsDir = path.dirname(path.dirname(process.execPath));
+      const appBundleDir = path.dirname(contentsDir);
+      patchDir = path.join(path.dirname(appBundleDir), 'patch');
+    } else {
+      patchDir = path.join(path.dirname(process.execPath), 'patch');
+    }
+    const patchAsar = path.join(patchDir, 'app.asar');
+    const patchJson = path.join(patchDir, 'patch.json');
+
+    if (!fs.existsSync(patchAsar) || !fs.existsSync(patchJson)) return;
+
     const patchInfo = JSON.parse(fs.readFileSync(patchJson, 'utf-8'));
     const currentVer = app.getVersion();
 
     if (patchInfo.version === currentVer) {
-      fs.rmSync(patchDir, { recursive: true, force: true });
+      safeRmDir(patchDir);
       return;
     }
 
@@ -478,11 +503,13 @@ function checkPatchUpdate() {
     if (fs.existsSync(asarBackup)) fs.rmSync(asarBackup);
     if (fs.existsSync(asarTarget)) fs.copyFileSync(asarTarget, asarBackup);
     fs.copyFileSync(patchAsar, asarTarget);
-    fs.rmSync(patchDir, { recursive: true, force: true });
+    safeRmDir(patchDir);
 
     pendingUpdateVersion = patchInfo.version;
   } catch (e) {
     pendingUpdateVersion = null;
+  } finally {
+    process.noAsar = false;
   }
 }
 
@@ -503,10 +530,16 @@ app.whenReady().then(async () => {
   createWindow();
 
   if (pendingUpdateVersion) {
-    core.mainWindow.webContents.on('did-finish-load', () => {
+    let notified = false;
+    const notifyUpdate = () => {
+      if (notified) return;
+      notified = true;
       core.sendLog('info', `已更新到 v${pendingUpdateVersion}，重启后生效`);
       core.mainWindow.webContents.send('update-available', { version: pendingUpdateVersion });
-    });
+    };
+    core.mainWindow.webContents.on('did-finish-load', notifyUpdate);
+    // 兜底：3 秒后如果页面已加载直接通知
+    setTimeout(notifyUpdate, 3000);
   }
 
   if (core.config && core.config.tableUrl && !core.config.spreadsheetToken) {
