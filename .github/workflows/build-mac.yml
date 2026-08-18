@@ -30,6 +30,11 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
+      - name: Build Patch
+        run: node build.js --patch
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
       - name: Package
         run: |
           DIST="../auto_upload_app_v1.5_dist"
@@ -70,15 +75,30 @@ jobs:
           codesign --verify --deep --strict "/tmp/verify/飞书自动上传-mac-x64/飞书自动上传.app" 2>&1 && echo "签名验证通过" || echo "签名验证未通过（ad-hoc 签名是预期的）"
           rm -rf /tmp/verify "$PKG_DIR"
 
+      - name: Package Patch
+        run: |
+          # patch/ 打包成 zip 方便下载
+          PATCH_DIR="$GITHUB_WORKSPACE/patch"
+          if [ -d "$PATCH_DIR" ]; then
+            ditto -ck --sequesterRsrc --keepParent "$PATCH_DIR" "$GITHUB_WORKSPACE/patch-mac-x64.zip"
+            echo "补丁已打包: patch-mac-x64.zip"
+          else
+            echo "警告: patch/ 目录不存在"
+          fi
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: 飞书自动上传-mac-x64-Intel
-          path: 飞书自动上传-mac-x64-Intel.zip
+          path: |
+            飞书自动上传-mac-x64-Intel.zip
+            patch-mac-x64.zip
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: "v1.5.${{ github.run_number }} (Intel x64)"
-          files: 飞书自动上传-mac-x64-Intel.zip
+          files: |
+            飞书自动上传-mac-x64-Intel.zip
+            patch-mac-x64.zip
