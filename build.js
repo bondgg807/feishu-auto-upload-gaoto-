@@ -52,13 +52,21 @@ try {
 if (isPatch) {
   const outputDir = pkg.build.directories.output || '../dist';
   // macOS 上 --x64 构建输出到 mac/，arm64 输出到 mac-arm64/
+  // 注意：macOS 的 asar 在 .app 包体内部
   const platformDirs = process.platform === 'darwin' ? ['mac', 'mac-arm64'] : ['win-unpacked'];
   let asarSrc = null;
   for (const d of platformDirs) {
-    const p = path.join(outputDir, d, 'resources', 'app.asar');
-    if (fs.existsSync(p)) { asarSrc = p; break; }
+    const candidates = process.platform === 'darwin'
+      ? [
+          path.join(outputDir, d, '飞书自动上传.app', 'Contents', 'Resources', 'app.asar'),
+          path.join(outputDir, d, 'Electron.app', 'Contents', 'Resources', 'app.asar'),
+        ]
+      : [path.join(outputDir, d, 'resources', 'app.asar')];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) { asarSrc = p; break; }
+    }
+    if (asarSrc) break;
   }
-  if (!asarSrc) asarSrc = path.join(outputDir, platformDirs[0], 'resources', 'app.asar');
 
   if (!fs.existsSync(asarSrc)) {
     console.error(`\n错误: 找不到 ${asarSrc}`);
