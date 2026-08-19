@@ -51,8 +51,8 @@ try {
 // 补丁模式：提取 app.asar 到 patch/ 目录
 if (isPatch) {
   const outputDir = pkg.build.directories.output || '../dist';
-  // macOS 上可能是 mac 或 mac-arm64
-  const platformDirs = process.platform === 'darwin' ? ['mac-arm64', 'mac'] : ['win-unpacked'];
+  // macOS 上 --x64 构建输出到 mac/，arm64 输出到 mac-arm64/
+  const platformDirs = process.platform === 'darwin' ? ['mac', 'mac-arm64'] : ['win-unpacked'];
   let asarSrc = null;
   for (const d of platformDirs) {
     const p = path.join(outputDir, d, 'resources', 'app.asar');

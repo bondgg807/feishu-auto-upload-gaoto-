@@ -11,7 +11,7 @@
   "build": {
     "appId": "com.feishu.auto-upload",
     "productName": "飞书自动上传",
-    "icon": "icon.png",
+    "icon": "icon-512.png",
     "directories": {
       "output": "../auto_upload_app_v1.5_dist"
     },
