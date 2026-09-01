@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('float-status-update', (_event, data) => callback(data));
   },
   floatClick: () => ipcRenderer.send('float-window-clicked'),
+  floatResize: (size) => ipcRenderer.send('float-resize', size),
   onFloatProgress: (callback) => ipcRenderer.on('float-progress-update', (_event, data) => callback(data)),
   hideTableView: () => ipcRenderer.send('hide-table-view'),
   showTableView: () => ipcRenderer.send('show-table-view'),

@@ -14,222 +14,196 @@
     overflow: hidden;
     user-select: none;
     height: 100vh;
-  }
-
-  .float {
     display: flex;
     align-items: center;
-    gap: 12px;
-    height: 52px;
+    justify-content: center;
+  }
+
+  /* ============================================================
+     灵动岛胶囊
+     ============================================================ */
+  .island {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 136px;
+    height: 38px;
     padding: 0 16px;
-    border-radius: 26px;
-    background: #1e2026;
-    border: 1px solid rgba(255,255,255,0.10);
-    box-shadow: 0 2px 16px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.06);
+    background: #000;
+    border-radius: 19px;
     cursor: pointer;
     -webkit-app-region: drag;
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
-    position: relative;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
     overflow: hidden;
+    white-space: nowrap;
+    transition: width 0.36s cubic-bezier(0.34, 1.56, 0.64, 1),
+                height 0.36s cubic-bezier(0.34, 1.56, 0.64, 1),
+                border-radius 0.36s ease;
   }
 
-  /* 胶囊内进度填充层 */
-  .progress-fill {
+  .island.expanded {
+    width: 336px;
+    height: 48px;
+    border-radius: 24px;
+  }
+
+  .island:hover {
+    box-shadow: 0 6px 30px rgba(0, 0, 0, 0.55);
+  }
+
+  /* 底部进度条 */
+  .progress {
     position: absolute;
-    left: 0; top: 0; bottom: 0;
+    left: 0;
+    bottom: 0;
+    height: 3px;
     width: 0%;
-    background: rgba(34,197,94,0.25);
-    border-radius: 26px;
-    transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
-    z-index: 0;
+    background: #22c55e;
+    border-radius: 0 0 19px 19px;
+    transition: width 0.4s ease, opacity 0.3s ease;
+    opacity: 0;
+    z-index: 2;
   }
+  .island.expanded .progress { border-radius: 0 0 24px 24px; }
+  .island.uploading .progress { opacity: 1; }
 
-  .progress-fill::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: 26px;
-    background: linear-gradient(90deg,
-      transparent 0%,
-      rgba(255,255,255,0.06) 40%,
-      rgba(255,255,255,0.12) 50%,
-      rgba(255,255,255,0.06) 60%,
-      transparent 100%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 2s ease-in-out infinite;
-  }
-
-  @keyframes shimmer {
-    0%   { background-position: 200% 0; }
-    100% { background-position: -100% 0; }
-  }
-
-  .float:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 30px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.10);
-  }
-
-  .float:active {
-    transform: scale(0.96);
-  }
-
-  /* ---- 圆点 ---- */
-  .dot-wrap {
-    position: relative;
-    z-index: 1;
-    width: 22px; height: 22px;
+  /* 状态圆点 */
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
     flex-shrink: 0;
     -webkit-app-region: no-drag;
+    transition: background 0.3s ease, box-shadow 0.3s ease;
   }
 
-  .dot-core {
-    position: absolute;
-    inset: 4px;
-    border-radius: 50%;
-    transition: background 0.4s ease, box-shadow 0.4s ease;
-  }
+  .state-running .dot   { background: #22c55e; }
+  .state-error .dot     { background: #ef4444; }
+  .state-stopped .dot   { background: #6b7280; }
 
-  .dot-glow {
-    position: absolute;
-    inset: -4px;
-    border-radius: 50%;
-    opacity: 0.35;
-    transition: background 0.4s ease, opacity 0.4s ease;
-  }
-
-  /* 状态颜色 */
-  .state-running .dot-core { background: #22c55e; box-shadow: 0 0 10px rgba(34,197,94,0.6); }
-  .state-running .dot-glow { background: radial-gradient(circle, rgba(34,197,94,0.5) 0%, transparent 70%); }
-
-  .state-error .dot-core   { background: #ef4444; box-shadow: 0 0 10px rgba(239,68,68,0.6); }
-  .state-error .dot-glow   { background: radial-gradient(circle, rgba(239,68,68,0.5) 0%, transparent 70%); }
-
-  .state-stopped .dot-core { background: #6b7280; box-shadow: 0 0 6px rgba(107,114,128,0.3); }
-  .state-stopped .dot-glow { background: transparent; }
-
-  /* 动效 */
-  .state-running .dot-glow { animation: breathe 2.5s ease-in-out infinite; }
-  .state-running.uploading .dot-core { animation: pulse-dot 0.6s ease-in-out infinite; }
-  .state-error .dot-core { animation: blink-red 0.15s ease 3; }
+  .state-running .dot { animation: breathe 2.5s ease-in-out infinite; }
+  .state-running.uploading .dot { animation: pulse-dot 0.7s ease-in-out infinite; }
 
   @keyframes breathe {
-    0%, 100% { opacity: 0.25; transform: scale(0.9); }
-    50%      { opacity: 0.55; transform: scale(1.15); }
+    0%, 100% { box-shadow: 0 0 6px rgba(34, 197, 94, 0.4); }
+    50%      { box-shadow: 0 0 14px rgba(34, 197, 94, 0.9); }
   }
 
   @keyframes pulse-dot {
     0%, 100% { transform: scale(1); }
-    50%      { transform: scale(1.4); }
+    50%      { transform: scale(1.5); }
   }
 
-  @keyframes blink-red {
-    0%, 100% { opacity: 1; }
-    50%      { opacity: 0.2; }
-  }
-
-  /* 入场 */
-  .float-enter {
-    animation: float-in 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-  }
-  @keyframes float-in {
-    from { opacity: 0; transform: scale(0.85) translateY(8px); }
-    to   { opacity: 1; transform: scale(1) translateY(0); }
-  }
-
-  /* ---- 文字 ---- */
-  .text-col {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-    position: relative;
-    z-index: 1;
-  }
-
-  .main-text {
+  /* 文字 */
+  .text {
     font-size: 13px;
     font-weight: 600;
-    color: rgba(255,255,255,0.92);
+    color: #fff;
     letter-spacing: 0.3px;
     -webkit-app-region: no-drag;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .sub-text {
+  .sub {
     font-size: 11px;
-    color: rgba(255,255,255,0.45);
+    color: rgba(255, 255, 255, 0.45);
     -webkit-app-region: no-drag;
+    display: none;
   }
+  .island.expanded .sub { display: inline; }
 </style>
 </head>
 <body>
 
-<div id="float" class="float state-stopped float-enter">
-  <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
-  <div class="dot-wrap">
-    <div class="dot-core"></div>
-    <div class="dot-glow"></div>
-  </div>
-  <div class="text-col">
-    <div id="mainText" class="main-text">就绪</div>
-    <div id="subText" class="sub-text"></div>
-  </div>
+<div id="island" class="island state-stopped">
+  <div id="progress" class="progress" style="width: 0%;"></div>
+  <div class="dot"></div>
+  <span id="mainText" class="text">就绪</span>
+  <span id="subText" class="sub"></span>
 </div>
 
 <script>
-  const $float = document.getElementById('float');
+  const $island = document.getElementById('island');
   const $main = document.getElementById('mainText');
   const $sub = document.getElementById('subText');
-  const $progress = document.getElementById('progressFill');
+  const $progress = document.getElementById('progress');
 
-  let prevState = 'stopped';
+  // 窗口尺寸：收起 140×42 / 展开 340×52（胶囊四周留 2px 阴影空间）
+  const COLLAPSED = { w: 140, h: 42 };
+  const EXPANDED = { w: 340, h: 52 };
+  const MORPH_MS = 380; // CSS 形变时长 + 余量
+  let expanded = false;
+  let collapseTimer = null;
 
   function updateTime() {
     const now = new Date();
-    const md = `${now.getMonth()+1}.${now.getDate()}`;
-    const hm = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    const md = `${now.getMonth() + 1}.${now.getDate()}`;
+    const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     return `${md} · ${hm}`;
   }
 
+  function setExpanded(on) {
+    if (expanded === on) return;
+    expanded = on;
+    if (collapseTimer) { clearTimeout(collapseTimer); collapseTimer = null; }
+
+    if (on) {
+      // 展开：窗口先立即变大，胶囊在窗口内平滑长大
+      window.api.floatResize(EXPANDED);
+      requestAnimationFrame(() => $island.classList.add('expanded'));
+    } else {
+      // 收起：胶囊先平滑缩小，动画结束后窗口再缩小
+      $island.classList.remove('expanded');
+      collapseTimer = setTimeout(() => {
+        window.api.floatResize(COLLAPSED);
+        collapseTimer = null;
+      }, MORPH_MS);
+    }
+  }
+
+  // 状态更新
   window.api.onFloatStatus(({ status, step }) => {
-    $float.classList.remove('state-running', 'state-error', 'state-stopped', 'uploading');
+    $island.classList.remove('state-running', 'state-error', 'state-stopped', 'uploading');
 
     if (status === 'running') {
-      $float.classList.add('state-running');
-      if (step === '上传中…') $float.classList.add('uploading');
-      else $progress.style.width = '0%'; // 非上传状态重置进度条
+      $island.classList.add('state-running');
+      if (step === '上传中…') {
+        $island.classList.add('uploading');
+        setExpanded(true);
+      } else {
+        $progress.style.width = '0%';
+        setExpanded(false);
+      }
     } else if (status === 'error') {
-      $float.classList.add('state-error');
-    } else {
-      $float.classList.add('state-stopped');
+      $island.classList.add('state-error');
       $progress.style.width = '0%';
+      setExpanded(false);
+    } else {
+      $island.classList.add('state-stopped');
+      $progress.style.width = '0%';
+      setExpanded(false);
     }
 
     $main.textContent = step || (status === 'running' ? '监控中…' : status === 'error' ? '出错' : '就绪');
     $sub.textContent = status === 'running' ? updateTime() : '';
-
-    // 入场动画
-    if (prevState !== status) {
-      $float.classList.remove('float-enter');
-      void $float.offsetWidth;
-      $float.classList.add('float-enter');
-    }
-    prevState = status;
   });
 
   // 上传进度
   window.api.onFloatProgress(({ pct, text }) => {
     $progress.style.width = (pct || 0) + '%';
-    $main.textContent = text || $main.textContent;
+    if (text) $main.textContent = text;
   });
 
   // 每分钟刷新时间
   setInterval(() => {
-    if (prevState === 'running') $sub.textContent = updateTime();
+    if ($island.classList.contains('state-running')) $sub.textContent = updateTime();
   }, 60000);
 
   // 点击切换主窗口
-  document.querySelector('.float').addEventListener('click', () => {
+  $island.addEventListener('click', () => {
     window.api.floatClick();
   });
 </script>

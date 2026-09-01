@@ -218,12 +218,17 @@ async function quitApp() {
   app.quit();
 }
 
-function createFloatWindow() {
+function centerFloatWindow() {
+  if (!core.floatWindow || core.floatWindow.isDestroyed()) return;
   const { screen } = require('electron');
   const { width: sw } = screen.getPrimaryDisplay().workAreaSize;
+  const [w] = core.floatWindow.getSize();
+  core.floatWindow.setPosition(Math.round((sw - w) / 2), 8);
+}
 
+function createFloatWindow() {
   core.floatWindow = new BrowserWindow({
-    width: 220, height: 52,
+    width: 140, height: 42,
     frame: false, transparent: true,
     backgroundColor: '#00000000',
     alwaysOnTop: true, skipTaskbar: true, resizable: false,
@@ -234,7 +239,7 @@ function createFloatWindow() {
   });
   core.floatWindow.setBackgroundColor('#00000000');
   core.floatWindow.loadFile(path.join(__dirname, 'renderer', 'float.html'));
-  core.floatWindow.setPosition(sw - 240, screen.getPrimaryDisplay().workAreaSize.height - 70);
+  centerFloatWindow();
   core.floatWindow.setVisibleOnAllWorkspaces(true);
   core.floatWindow.on('close', (e) => { e.preventDefault(); core.floatWindow.hide(); });
 }
@@ -441,6 +446,13 @@ function setupIPC() {
   ipcMain.on('float-window-clicked', () => {
     if (core.mainWindow && !core.mainWindow.isDestroyed()) {
       core.mainWindow.isVisible() ? hideMainWindow() : showMainWindow();
+    }
+  });
+
+  ipcMain.on('float-resize', (_event, { w, h }) => {
+    if (core.floatWindow && !core.floatWindow.isDestroyed()) {
+      core.floatWindow.setSize(w, h);
+      centerFloatWindow();
     }
   });
 
