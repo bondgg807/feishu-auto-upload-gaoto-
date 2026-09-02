@@ -279,7 +279,7 @@ function createFloatWindow() {
     width: 170, height: 26,
     frame: false, transparent: true,
     backgroundColor: '#00000000',
-    alwaysOnTop: true, skipTaskbar: true, resizable: true,
+    alwaysOnTop: true, skipTaskbar: true, resizable: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false,
@@ -290,9 +290,6 @@ function createFloatWindow() {
   applyFloatPosition();
   core.floatWindow.setVisibleOnAllWorkspaces(true);
   core.floatWindow.on('close', (e) => { e.preventDefault(); core.floatWindow.hide(); });
-
-  // 禁止用户手动拉伸（只允许程序内部调整尺寸）
-  core.floatWindow.on('will-resize', (e) => { e.preventDefault(); });
 }
 
 function createWindow() {
@@ -512,7 +509,10 @@ function setupIPC() {
         default:       x = floatDock.x ?? Math.round(wa.x + (wa.width - w) / 2); y = wa.y; break; // top
       }
       floatMoving = true;
+      // 临时切可缩放（resizable:false 时 setBounds 会被 Windows 钳制），调完切回，避免边缘出现拉伸光标
+      core.floatWindow.setResizable(true);
       core.floatWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: w, height: h });
+      core.floatWindow.setResizable(false);
       setTimeout(() => { floatMoving = false; }, 100);
     }
   });
