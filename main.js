@@ -218,20 +218,68 @@ async function quitApp() {
   app.quit();
 }
 
-function centerFloatWindow() {
-  if (!core.floatWindow || core.floatWindow.isDestroyed()) return;
+// 灵动岛停靠状态：edge=吸附边缘，x/y=吸附后位置
+let floatDock = { edge: 'top', x: null, y: null };
+let floatMoving = false;   // 程序内移动标记（防止事件循环触发）
+let dragCursorStart = null; // 手动拖拽：按下时的光标屏幕坐标
+let dragWinStart = null;    // 手动拖拽：按下时的窗口位置
+
+// 取窗口当前所在的显示器（多屏时按实际所在屏计算）
+function getFloatDisplay() {
   const { screen } = require('electron');
-  const { width: sw } = screen.getPrimaryDisplay().workAreaSize;
-  const [w] = core.floatWindow.getSize();
-  core.floatWindow.setPosition(Math.round((sw - w) / 2), 8);
+  const [x, y] = core.floatWindow.getPosition();
+  const [w, h] = core.floatWindow.getSize();
+  return screen.getDisplayMatching({ x, y, width: w, height: h });
+}
+
+function applyFloatPosition() {
+  if (!core.floatWindow || core.floatWindow.isDestroyed()) return;
+  const wa = getFloatDisplay().workArea;
+  const [w, h] = core.floatWindow.getSize();
+  let x, y;
+  switch (floatDock.edge) {
+    case 'bottom': x = floatDock.x ?? Math.round(wa.x + (wa.width - w) / 2); y = wa.y + wa.height - h; break;
+    case 'left':   x = wa.x; y = floatDock.y ?? 0; break;
+    case 'right':  x = wa.x + wa.width - w; y = floatDock.y ?? 0; break;
+    default:       x = floatDock.x ?? Math.round(wa.x + (wa.width - w) / 2); y = wa.y; break; // top
+  }
+  floatMoving = true;
+  core.floatWindow.setPosition(Math.round(x), Math.round(y));
+  setTimeout(() => { floatMoving = false; }, 100);
+}
+
+function snapFloatToEdge() {
+  if (!core.floatWindow || core.floatWindow.isDestroyed()) return;
+  const wa = getFloatDisplay().workArea;
+  const [x, y] = core.floatWindow.getPosition();
+  const [w, h] = core.floatWindow.getSize();
+
+  const dTop = y - wa.y;
+  const dBottom = (wa.y + wa.height) - (y + h);
+  const dLeft = x - wa.x;
+  const dRight = (wa.x + wa.width) - (x + w);
+  const min = Math.min(dTop, dBottom, dLeft, dRight);
+
+  if (min === dBottom) {
+    floatDock = { edge: 'bottom', x, y: wa.y + wa.height - h };
+  } else if (min === dLeft) {
+    floatDock = { edge: 'left', x: wa.x, y };
+  } else if (min === dRight) {
+    floatDock = { edge: 'right', x: wa.x + wa.width - w, y };
+  } else {
+    floatDock = { edge: 'top', x, y: wa.y };
+  }
+  applyFloatPosition();
+  // 通知渲染进程翻转胶囊形状
+  core.floatWindow.webContents.send('float-edge', { edge: floatDock.edge });
 }
 
 function createFloatWindow() {
   core.floatWindow = new BrowserWindow({
-    width: 140, height: 42,
+    width: 170, height: 26,
     frame: false, transparent: true,
     backgroundColor: '#00000000',
-    alwaysOnTop: true, skipTaskbar: true, resizable: false,
+    alwaysOnTop: true, skipTaskbar: true, resizable: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false,
@@ -239,9 +287,12 @@ function createFloatWindow() {
   });
   core.floatWindow.setBackgroundColor('#00000000');
   core.floatWindow.loadFile(path.join(__dirname, 'renderer', 'float.html'));
-  centerFloatWindow();
+  applyFloatPosition();
   core.floatWindow.setVisibleOnAllWorkspaces(true);
   core.floatWindow.on('close', (e) => { e.preventDefault(); core.floatWindow.hide(); });
+
+  // 禁止用户手动拉伸（只允许程序内部调整尺寸）
+  core.floatWindow.on('will-resize', (e) => { e.preventDefault(); });
 }
 
 function createWindow() {
@@ -451,9 +502,45 @@ function setupIPC() {
 
   ipcMain.on('float-resize', (_event, { w, h }) => {
     if (core.floatWindow && !core.floatWindow.isDestroyed()) {
-      core.floatWindow.setSize(w, h);
-      centerFloatWindow();
+      // 尺寸+位置一次完成，避免中间态
+      const wa = getFloatDisplay().workArea;
+      let x, y;
+      switch (floatDock.edge) {
+        case 'bottom': x = floatDock.x ?? Math.round(wa.x + (wa.width - w) / 2); y = wa.y + wa.height - h; break;
+        case 'left':   x = wa.x; y = floatDock.y ?? 0; break;
+        case 'right':  x = wa.x + wa.width - w; y = floatDock.y ?? 0; break;
+        default:       x = floatDock.x ?? Math.round(wa.x + (wa.width - w) / 2); y = wa.y; break; // top
+      }
+      floatMoving = true;
+      core.floatWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: w, height: h });
+      setTimeout(() => { floatMoving = false; }, 100);
     }
+  });
+
+  // 手动拖拽：按下时记录起点
+  ipcMain.on('float-drag-start', (_event, { sx, sy }) => {
+    if (!core.floatWindow || core.floatWindow.isDestroyed()) return;
+    dragCursorStart = { x: sx, y: sy };
+    dragWinStart = { x: core.floatWindow.getPosition()[0], y: core.floatWindow.getPosition()[1] };
+  });
+
+  // 手动拖拽：移动中实时跟随
+  ipcMain.on('float-drag-move', (_event, { sx, sy }) => {
+    if (!core.floatWindow || core.floatWindow.isDestroyed()) return;
+    if (!dragCursorStart || !dragWinStart) return;
+    floatMoving = true;
+    core.floatWindow.setPosition(
+      dragWinStart.x + (sx - dragCursorStart.x),
+      dragWinStart.y + (sy - dragCursorStart.y)
+    );
+    setTimeout(() => { floatMoving = false; }, 100);
+  });
+
+  // 手动拖拽：松手 → 立即吸附
+  ipcMain.on('float-drag-end', () => {
+    dragCursorStart = null;
+    dragWinStart = null;
+    snapFloatToEdge();
   });
 
   ipcMain.handle('get-status', () => ({ running: core.monitoring }));
