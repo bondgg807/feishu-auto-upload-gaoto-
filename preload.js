@@ -30,9 +30,9 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('float-status-update', (_event, data) => callback(data));
   },
   floatClick: () => ipcRenderer.send('float-window-clicked'),
-  floatResize: (size) => ipcRenderer.send('float-resize', size),
-  floatDragStart: (pos) => ipcRenderer.send('float-drag-start', pos),
-  floatDragMove: (pos) => ipcRenderer.send('float-drag-move', pos),
+  floatResize: (size) => ipcRenderer.send('float-resize', { w: Math.round(Number(size.w) || 0), h: Math.round(Number(size.h) || 0) }),
+  floatDragStart: (pos) => ipcRenderer.send('float-drag-start', { sx: Math.round(Number(pos.sx) || 0), sy: Math.round(Number(pos.sy) || 0) }),
+  floatDragMove: (pos) => ipcRenderer.send('float-drag-move', { sx: Math.round(Number(pos.sx) || 0), sy: Math.round(Number(pos.sy) || 0) }),
   floatDragEnd: () => ipcRenderer.send('float-drag-end'),
   onFloatEdge: (callback) => ipcRenderer.on('float-edge', (_event, data) => callback(data)),
   onFloatProgress: (callback) => ipcRenderer.on('float-progress-update', (_event, data) => callback(data)),

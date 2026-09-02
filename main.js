@@ -18,6 +18,14 @@ const monitor = require('./monitor');
 app.commandLine.appendSwitch('remote-debugging-port', '9222');
 core.setApp(app);
 
+// 全局异常记录到 data 目录，方便远程排障
+process.on('uncaughtException', (err) => {
+  try {
+    fs.appendFileSync(path.join(core.CONFIG.dataDir, '_crash.log'),
+      `[${new Date().toISOString()}] ${err && err.stack || err}\n`);
+  } catch (_) {}
+});
+
 // setPath 必须在 app.whenReady() 之前调用
 if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
 const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
