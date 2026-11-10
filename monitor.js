@@ -13,6 +13,11 @@ const {
 const { ensureBrowser, healthCheck } = require('./browser');
 const { uploadOneFile, deleteRowRange, classifyFile, currentCellOf } = require('./upload');
 
+// 同一个文件最多重试几次。到上限后不再每轮扫描都试 ——
+// 持续性失败（比如目标格被占用）会把日志刷满，真问题反而看不见。
+// 文件被重新导出（修改时间变化）或重启监控后重新计数。
+const MAX_UPLOAD_ATTEMPTS = 3;
+
 // ============================================================
 // 文件重命名
 // ============================================================
@@ -168,15 +173,40 @@ async function monitorLoop() {
         for (const filePath of files) {
           if (core.stopRequested) break;
 
+          let pendingAttempts = 0;   // 这个文件此前已失败几次（见下面的重试上限）
+
           let actualPath = renameIfNeeded(filePath, datePrefix);
           if (actualPath === null) continue;
           const normPath = actualPath.replace(/\\/g, '/');
 
           if (core.state.processedFiles[normPath]) {
-            if (core.state.processedFiles[normPath].skipped) {
-              if (core.state.processedFiles[normPath].reason === 'classify_failed') {
-                continue;
+            const rec = core.state.processedFiles[normPath];
+            if (rec.skipped) {
+              // 分类失败是文件名的问题，重试多少次都一样
+              if (rec.reason === 'classify_failed') continue;
+
+              // 其他失败允许重试（可能是浏览器临时断连这类），但要有上限。
+              // 早先无条件删记录重试，遇到「格子被占用」这种持续性失败会
+              // 每轮扫描重试一次、永不停止 —— 日志被刷满，真问题埋在里面看不见。
+              const tries = rec.attempts || 0;
+              if (tries >= MAX_UPLOAD_ATTEMPTS) {
+                let mt = null;
+                try { mt = fs.statSync(actualPath).mtimeMs; } catch (_) {}
+                // 文件被重新导出（修改时间变了）才给新的机会
+                if (mt !== null && rec.mtimeAtSkip && mt !== rec.mtimeAtSkip) {
+                  sendLog('info', `文件已更新，重新尝试: ${path.basename(actualPath)}`);
+                } else {
+                  if (!rec.quietedAt) {
+                    sendLog('warn', `已重试 ${tries} 次仍失败，暂不再试: ${path.basename(actualPath)}`
+                      + `（修改文件或重启监控后会重新尝试）`);
+                    rec.quietedAt = new Date().toISOString();
+                    saveState(core.state);
+                  }
+                  continue;
+                }
               }
+              // 保留已累计的次数，交给下面失败分支继续累加
+              pendingAttempts = tries;
               delete core.state.processedFiles[normPath];
             } else {
               try {
@@ -227,13 +257,18 @@ async function monitorLoop() {
             if (rowNum && rowNum > (core.state.usedRows || 1)) core.state.usedRows = rowNum;
             saveState(core.state);
           } else {
+            let mt = null;
+            try { mt = fs.statSync(actualPath).mtimeMs; } catch (_) {}
             core.state.processedFiles[normPath] = {
               skipped: true,
               reason: result.reason,
+              attempts: pendingAttempts + 1,     // 累计失败次数，到上限就不再刷
+              mtimeAtSkip: mt,                   // 文件重新导出后允许再试
               scannedAt: new Date().toISOString(),
             };
             saveState(core.state);
           }
+          pendingAttempts = 0;
 
           try { core.seen[actualPath] = fs.statSync(actualPath).mtimeMs; } catch (_) {}
         }

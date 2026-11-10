@@ -25,14 +25,24 @@ const { ensureBrowser, dismissOverwriteDialog } = require('./browser');
 // 块顺序（决定表格里从上到下的排列）
 const BLOCK_ORDER = ['普通', '无平台', '修改', '混剪'];
 
-// 去掉「修改/迭代/修复/混剪」这类标记（可能写成（修改）、【修改】或裸写）。
+// 去掉「修改/迭代/修复/混剪」这类标记（可能写成（修改）、（修改1）、【修改】或裸写）。
 // 必须先去掉再判 IP 前缀和提账号，否则「（修改）IP春春」会被当成一个新账号，
 // 导致同一视频的 IP 版和视频号版分到两行、并排不上。
+//
+// 标记后面可能跟编号：实际文件名里有「（修改1）」。原来的正则要求
+// 右括号紧跟标记词，带数字的匹配不上，于是只剩下裸词替换，
+// 残留的「（1）」会粘在账号名前面。
 function stripMarkers(s) {
   return s
-    .replace(/[（(【\[]\s*(修改|迭代|修复|混剪)\s*[）)】\]]/g, '')
-    .replace(/(修改|迭代|修复)/g, '')
+    .replace(/[（(【\[]\s*(修改|迭代|修复|混剪)\s*\d*\s*[）)】\]]/g, '')
+    .replace(/(修改|迭代|修复)\s*\d*/g, '')
     .replace(/^[-\s]+|[-\s]+$/g, '');
+}
+
+// 剥掉「日期-用户名-」前缀。
+// 不能只认开头：文件名可能以「（修改1）」之类的标记打头，前缀被挤到中间。
+function stripDatePrefix(s) {
+  return s.replace(/(^|[）)】\]\s])\d{4}-[^-]+-/, '$1');
 }
 
 // 账号名：第一个【之前的部分，去掉标记、IP 前缀、视频号字样、首尾的 - 和空格
@@ -45,7 +55,7 @@ function extractAccount(clean) {
 
 function classifyFile(filePath) {
   const baseName = path.basename(filePath, path.extname(filePath));
-  const clean = baseName.replace(/^\d{4}-[^-]+-/, '');
+  const clean = stripDatePrefix(baseName);
 
   // 列 / 平台：IP 开头优先。判定前先去掉标记，否则「（修改）IP春春」判不出 IP
   const forPlatform = stripMarkers(clean);
@@ -360,12 +370,36 @@ function comboCandidates() {
 // 试出来并记住的那一组。null = 还没试过
 let workingCombo = null;
 
+// 把焦点从输入框里摘出来，让键盘事件进到表格网格。
+//
+// 导航是靠往名称框里写地址再派发回车完成的。飞书通常会在回车后把焦点
+// 交还网格，但这是它的内部行为、不保证 —— 一旦焦点留在名称框里，
+// 后面的 Shift+Space 就是往输入框里打了个空格，行根本没被选中，
+// 接着的 Ctrl+Alt+= 自然什么也不做。
+// 返回 true 表示焦点已不在输入框。
+async function blurInputs(page) {
+  return await page.evaluate(() => {
+    const el = document.activeElement;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
+      try { el.blur(); } catch (_) {}
+    }
+    const now = document.activeElement;
+    return !(now && (now.tagName === 'INPUT' || now.tagName === 'TEXTAREA' || now.isContentEditable));
+  });
+}
+
 // 选中整行。成功返回 true。
 async function selectWholeRow(page, row) {
   if (!await navigateToCell(page, `A${row}`)) {
     sendLog('error', `  选中第 ${row} 行失败：无法导航到 A${row}`);
     return false;
   }
+
+  // 焦点还在名称框里的话，Shift+Space 会被输入框吃掉
+  if (!await blurInputs(page)) {
+    sendLog('warn', `  焦点仍在输入框内，整行选择可能失效`);
+  }
+
   try {
     await page.keyboard.press('Shift+Space', { timeout: 5000 });
   } catch (e) {
@@ -389,14 +423,37 @@ async function pressCombo(page, key, mods) {
   }
 }
 
+// 找「下移锚点」：从第 row 行往下找第一个有内容的单元格。
+// 插行会把它推到下一行，于是可以用它来确认插入真的发生了。
+//
+// 为什么不固定拿某一列当探针：那一列很可能本来就是空的（只有 IP 版时
+// E 列全空），空值当探针时「插前空、插后空」会判成功 —— 不管有没有真插进去。
+// 这正是「没插进去却以为插好了、接着写格子被占用挡下来、上传失败」的根源。
+//
+// 返回 { col, row, value } | null(读失败) | undefined(下方全空，无需插行)
+async function findShiftAnchor(page, row, scanRows = 8) {
+  for (let r = row; r < row + scanRows; r++) {
+    for (const col of ['D', 'E']) {
+      const v = await readCellAt(page, `${col}${r}`);
+      if (v === null) return null;
+      if (v !== '') return { col, row: r, value: v };
+    }
+  }
+  return undefined;
+}
+
 // 在第 row 行之前插入一个空行（原第 row 行及以下全部下移）。
-// 用「插入前后对比一个探针单元格」来确认真的插成功了。
-async function insertRowAbove(page, row, probeCol = 'D') {
-  // 探针：取当前第 row 行该列的内容，插行后它应该出现在 row+1
-  const before = await readCellAt(page, `${probeCol}${row}`);
-  if (before === null) {
-    sendLog('error', `  插行失败：读不到探针 ${probeCol}${row}`);
+// 用「锚点内容下移了一行」来确认真的插成功了。
+async function insertRowAbove(page, row) {
+  const anchor = await findShiftAnchor(page, row);
+  if (anchor === null) {
+    sendLog('error', `  插行失败：读不到第 ${row} 行附近的内容`);
     return false;
+  }
+  if (anchor === undefined) {
+    // 第 row 行往下全是空的，本来就不需要插行腾位置
+    sendLog('info', `  第 ${row} 行以下为空，无需插行`);
+    return true;
   }
 
   // 已经试出可用组合就只用它；否则逐个试，成功即记住
@@ -415,11 +472,11 @@ async function insertRowAbove(page, row, probeCol = 'D') {
     }
     await sleep(900);
 
-    const nowHere = await readCellAt(page, `${probeCol}${row}`);
-    const nowBelow = await readCellAt(page, `${probeCol}${row + 1}`);
+    // 插成功的判据：锚点内容出现在它原来的下一行，且原位置不再是它
+    const moved = await readCellAt(page, `${anchor.col}${anchor.row + 1}`);
+    const vacated = await readCellAt(page, `${anchor.col}${anchor.row}`);
+    const ok = moved === anchor.value && vacated !== anchor.value;
 
-    // 插成功的判据：原位置变空，原内容出现在下一行
-    const ok = (nowHere === null || nowHere === '') && nowBelow === before;
     if (ok) {
       if (!workingCombo) {
         workingCombo = mods;
@@ -434,7 +491,8 @@ async function insertRowAbove(page, row, probeCol = 'D') {
       sendLog('warn', `  ${mods.join('+')}+= 无效，换一组试`);
       continue;
     }
-    sendLog('error', `  插行校验失败 (第${row}行): 插前="${before}" 插后本行="${nowHere}" 下行="${nowBelow}"`);
+    sendLog('error', `  插行校验失败 (第${row}行): 锚点 ${anchor.col}${anchor.row}="${anchor.value}" `
+      + `插后 ${anchor.col}${anchor.row}="${vacated}" ${anchor.col}${anchor.row + 1}="${moved}"`);
     return false;
   }
 
@@ -596,23 +654,45 @@ async function resolveCellWithInsert(page, stateObj, cls) {
     return `${cls.col}${targetRow}`;
   }
 
-  // 新行：需要在表格里插进去。插入位置 = 目标行
-  // 但如果目标行在原有内容的末尾之后，表格本来就是空的，不用插
-  const needInsert = targetRow <= before.lastRow;
+  // 新行：要在表格里插进去。
+  //
+  // 插几行不是固定的 —— 看版式总行数涨了多少：
+  //   往已有块里加一行        涨 1 行（只有内容行）
+  //   新建一个块，后面还有别的块  涨 2 行（内容行 + 块间分隔空行）
+  // 早先写死插 1 行，于是「新块不排在最后」时少插一行，
+  // 后面那些块会整体上移一行，程序记的行号全部偏移，
+  // 后续上传都会写错格子（靠不覆盖保护挡下来，表现为一直报错跳过）。
+  //
+  // 目标行在原有内容末尾之后时不用插 —— 那片区域本来就是空的。
+  const rowsNeeded = after.lastRow - before.lastRow;
+  const label = `${cls.block}/${cls.theme}${cls.variant ? '【' + cls.variant + '】' : ''}`;
 
-  if (needInsert) {
-    sendLog('info', `  新增 ${cls.block}/${cls.theme}${cls.variant ? '【' + cls.variant + '】' : ''} → 在第 ${targetRow} 行插入`);
-    if (!await insertRowAbove(page, targetRow, cls.col === 'D' ? 'E' : 'D')) {
-      // 插行失败：把刚登记的回滚，避免结构和表格不一致
-      rollbackRegister(stateObj.layout, cls);
-      sendLog('error', '  插行失败，已跳过此文件（结构已回滚）');
-      return null;
-    }
-  } else {
-    sendLog('info', `  新增 ${cls.block}/${cls.theme}${cls.variant ? '【' + cls.variant + '】' : ''} → 第 ${targetRow} 行（表格末尾，无需插行）`);
+  if (targetRow > before.lastRow) {
+    sendLog('info', `  新增 ${label} → 第 ${targetRow} 行（表格末尾，无需插行）`);
+    return `${cls.col}${targetRow}`;
   }
 
-  // 新块产生的空行无需特殊处理：插行时下面内容整体下移，空行自然形成
+  sendLog('info', `  新增 ${label} → 在第 ${targetRow} 行插入 ${rowsNeeded} 行`);
+
+  let done = 0;
+  for (let i = 0; i < rowsNeeded; i++) {
+    if (await insertRowAbove(page, targetRow)) { done++; continue; }
+
+    // 插到一半失败：已插进去的必须撤掉，否则表格比结构多出几行，
+    // 后面所有行号都会偏移 —— 那比跳过这个文件严重得多
+    sendLog('error', `  插行失败（第 ${i + 1}/${rowsNeeded} 行），回撤已插入的 ${done} 行`);
+    let rolledBack = 0;
+    for (let k = 0; k < done; k++) {
+      if (await deleteRow(page, targetRow)) rolledBack++;
+      else break;
+    }
+    if (rolledBack !== done) {
+      sendLog('error', `  回撤不完整（${rolledBack}/${done}）：表格可能多出空行，`
+        + `行号会错位。请停止监控、核对表格后重新启动`);
+    }
+    rollbackRegister(stateObj.layout, cls);
+    return null;
+  }
 
   return `${cls.col}${targetRow}`;
 }
