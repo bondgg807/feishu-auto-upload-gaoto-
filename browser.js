@@ -25,21 +25,95 @@ function updateTableViewBounds() {
     })()
   `).then(bounds => {
     if (bounds && bounds.w > 0 && bounds.h > 0) {
-      tableView.setBounds(bounds);
+      tableView.setBounds({ x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h });
+      // 记下实测边距，供 resize 时同步使用（见下）
+      const [, winH] = core.mainWindow.getContentSize();
+      lastMetrics = {
+        top: bounds.y,
+        side: bounds.x,
+        bottom: Math.max(winH - bounds.y - bounds.h, 0),
+      };
     }
   }).catch(() => {});
+}
+
+// 上一次 DOM 实测得到的边距。resize 时要同步设 bounds（executeJavaScript 是异步的，
+// 等它返回会看到表格慢一拍），所以用实测值而不是写死的数字 —— 布局一改，
+// 写死的数字就过期了。实测值还没有时才退回估算。
+let lastMetrics = null;
+
+function onWindowResize() {
+  const core = require('./core');
+  if (!tableView || !core.mainWindow) return;
+  const [winW, winH] = core.mainWindow.getContentSize();
+
+  const side = lastMetrics ? lastMetrics.side : 20;
+  const bottom = lastMetrics ? lastMetrics.bottom : 8;
+  // 退路估算：头部 + 信息行 + 控制行 + 日志表头 + 日志区
+  const top = lastMetrics ? lastMetrics.top : (44 + 37 + 56 + 25 + 152);
+
+  const w = Math.max(winW - side * 2, 400);
+  const h = Math.max(winH - top - bottom, 200);
+  tableView.setBounds({ x: side, y: top, width: w, height: h });
+
+  // 再异步校准一次，吸收布局变化
+  setTimeout(updateTableViewBounds, 120);
+}
+
+// 探活：分清「真断了」和「页面忙」。
+//
+// 旧实现只要 page.title() 抛错就判断连，然后把整个 WebContentsView 销毁重载 ——
+// 但飞书是 SPA，加载表格时执行上下文会被短暂销毁，这时候 title() 必然抛错，
+// 属正常现象。结果就是「就绪 3 秒后报断连」，以及上传中途被整页重载冲掉。
+//
+// 返回 'ok' | 'busy' | 'dead'
+async function probeBrowser() {
+  const core = require('./core');
+  const { app, page } = core.playwrightCtx;
+
+  if (!app || !page) return 'dead';
+  // CDP 连接断开、页面被关闭 —— 这才是真断了
+  try {
+    if (typeof app.isConnected === 'function' && !app.isConnected()) return 'dead';
+    if (typeof page.isClosed === 'function' && page.isClosed()) return 'dead';
+  } catch (_) { return 'dead'; }
+
+  // 轻量探活，失败不代表断连（可能正在跳转）
+  try {
+    await page.title();
+    return 'ok';
+  } catch (_) {}
+
+  // 再给两次机会，中间留出跳转完成的时间
+  for (let i = 0; i < 2; i++) {
+    await sleep(1500);
+    try {
+      if (typeof page.isClosed === 'function' && page.isClosed()) return 'dead';
+      await page.title();
+      return 'ok';
+    } catch (_) {}
+  }
+
+  // 连接还在、页面还在，但上下文一直取不到 —— 当作忙，不重建
+  try {
+    if (typeof app.isConnected === 'function' && app.isConnected()) return 'busy';
+  } catch (_) {}
+  return 'dead';
 }
 
 async function healthCheck() {
   const core = require('./core');
   if (core.stopRequested || !core.monitoring) return;
-  try {
-    if (core.playwrightCtx.page) {
-      await core.playwrightCtx.page.title();
-      healthFailCount = 0;
-      return;
-    }
-  } catch (_) {}
+
+  const st = await probeBrowser();
+
+  if (st === 'ok') { healthFailCount = 0; return; }
+
+  if (st === 'busy') {
+    // 页面在忙（加载/跳转），不重建，下一轮再看
+    healthFailCount = 0;
+    return;
+  }
 
   healthFailCount++;
   sendLog('warn', `浏览器断连 (${healthFailCount}/3)，尝试恢复...`);
@@ -58,13 +132,48 @@ async function healthCheck() {
   }
 }
 
+// 在现有 CDP 连接上重新找飞书页面。页面句柄过期（SPA 跳转导致）时，
+// 连接和 WebContentsView 其实都还好，只要换个句柄就能继续用，
+// 不必把整个表格视图销毁重载 —— 重载会把正在进行的上传冲掉。
+async function refindPage() {
+  const core = require('./core');
+  const app = core.playwrightCtx.app;
+  if (!app) return null;
+  try {
+    if (typeof app.isConnected === 'function' && !app.isConnected()) return null;
+    for (const ctx of app.contexts()) {
+      for (const p of ctx.pages()) {
+        try {
+          if (typeof p.isClosed === 'function' && p.isClosed()) continue;
+          if (!p.url().includes('feishu.cn')) continue;
+          await p.title();          // 确认这个句柄真能用
+          return p;
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
 async function ensureBrowser() {
   const core = require('./core');
+
+  // 1. 现有句柄还能用，直接返回
   if (core.playwrightCtx.page) {
     try { await core.playwrightCtx.page.title(); return core.playwrightCtx; }
-    catch (_) { sendLog('warn', '浏览器断连，重新启动...'); }
+    catch (_) {}
   }
 
+  // 2. 句柄过期但连接还在：换个句柄，避免整页重载
+  const re = await refindPage();
+  if (re) {
+    core.playwrightCtx = { app: core.playwrightCtx.app, page: re };
+    sendLog('info', '页面句柄已刷新（无需重载表格）');
+    return core.playwrightCtx;
+  }
+
+  // 3. 真不行了才重建
+  sendLog('warn', '浏览器断连，重新启动...');
   if (core.playwrightCtx.app) {
     try { await core.playwrightCtx.app.close(); } catch (_) {}
     core.playwrightCtx = { app: null, page: null };
@@ -80,15 +189,19 @@ async function ensureBrowser() {
   tableView = new WebContentsView({
     webPreferences: { contextIsolation: false, nodeIntegration: true },
   });
-  tableView.setBounds({ x: 22, y: 260, width: 916, height: 420 });
   core.mainWindow.contentView.addChildView(tableView);
-  setTimeout(updateTableViewBounds, 1000);
-  setTimeout(updateTableViewBounds, 3000);
-  core.mainWindow.on('resize', updateTableViewBounds);
+  // 初始 bounds：先用 onWindowResize 的同一套算法摆一个大致位置，
+  // 随后由 DOM 实测校准（挂载点的真实位置才是准的）
+  onWindowResize();
+  setTimeout(updateTableViewBounds, 600);
+  setTimeout(updateTableViewBounds, 1800);
+  core.mainWindow.on('resize', onWindowResize);
   tableView.webContents.loadURL(tbl.tableUrl);
   await sleep(3000);
 
-  const browser = await chromium.connectOverCDP('http://localhost:9222');
+  // 用 127.0.0.1 而非 localhost：localhost 可能解析到 IPv6 ::1，
+  // 而 CDP 只监听 IPv4，会得到 ECONNREFUSED ::1:9222
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
   let page = null;
   for (const ctx of browser.contexts()) {
     page = ctx.pages().find(p => {

@@ -1,163 +1,315 @@
 /**
- * 飞书视频自动上传 - 渲染进程
+ * 飞书视频自动上传 — 渲染进程（终端风格）
  */
 
 // ============================================================
-// DOM 元素
+// DOM
 // ============================================================
-const $toggleBtn = document.getElementById('toggleBtn');
-const $statusBar = document.getElementById('statusBar');
-const $statusText = document.getElementById('statusText');
-const $statusSub = document.getElementById('statusSub');
-const $headerDate = document.getElementById('headerDate');
-const $logList = document.getElementById('logList');
-const $activationModal = document.getElementById('activationModal');
-const $activationInput = document.getElementById('activationInput');
-const $activationError = document.getElementById('activationError');
-const $activationBtn = document.getElementById('activationBtn');
-const $firstRunModal = document.getElementById('firstRunModal');
-const $nameInput = document.getElementById('nameInput');
-const $nameError = document.getElementById('nameError');
-const $urlInput = document.getElementById('urlInput');
-const $urlError = document.getElementById('urlError');
-const $nameConfirmBtn = document.getElementById('nameConfirmBtn');
-const $settingsModal = document.getElementById('settingsModal');
-const $settingsNameInput = document.getElementById('settingsNameInput');
-const $settingsNameError = document.getElementById('settingsNameError');
-const $settingsUrlInput = document.getElementById('settingsUrlInput');
-const $settingsUrlError = document.getElementById('settingsUrlError');
-const $settingsSaveBtn = document.getElementById('settingsSaveBtn');
-const $settingsCancelBtn = document.getElementById('settingsCancelBtn');
-const $settingsLink = document.getElementById('settingsLink');
-const $settingsClearRows = document.getElementById('settingsClearRows');
-const $updateBar = document.getElementById('updateBar');
-const $updateBarText = document.getElementById('updateBarText');
-const $updateRestartBtn = document.getElementById('updateRestartBtn');
-const $productDirInput = document.getElementById('productDirInput');
-const $productDirError = document.getElementById('productDirError');
-const $productDirBrowseBtn = document.getElementById('productDirBrowseBtn');
-const $rawDirInput = document.getElementById('rawDirInput');
-const $rawDirError = document.getElementById('rawDirError');
-const $rawDirBrowseBtn = document.getElementById('rawDirBrowseBtn');
-const $settingsProductDirInput = document.getElementById('settingsProductDirInput');
-const $settingsRawDirInput = document.getElementById('settingsRawDirInput');
-const $settingsProductDirBrowseBtn = document.getElementById('settingsProductDirBrowseBtn');
-const $settingsRawDirBrowseBtn = document.getElementById('settingsRawDirBrowseBtn');
+const $ = (id) => document.getElementById(id);
+
+const $toggleBtn = $('toggleBtn');
+const $statusBar = $('statusBar');
+const $statusText = $('statusText');
+const $logList = $('logList');
+const $appVer = $('appVer');
+const $appTitle = $('appTitle');
+
+const $mFiles = $('mFiles');
+const $mRow = $('mRow');
+const $mDate = $('mDate');
+const $mNow = $('mNow');
+
+const $visSlider = $('visSlider');
+const $sheetToggle = $('sheetToggle');
+const $tableMount = $('tableMount');
+const $app = $('app');
+const $rain = $('rain');
+
+const $activationModal = $('activationModal');
+const $activationInput = $('activationInput');
+const $activationError = $('activationError');
+const $activationBtn = $('activationBtn');
+
+const $firstRunModal = $('firstRunModal');
+const $nameInput = $('nameInput');
+const $nameError = $('nameError');
+const $urlInput = $('urlInput');
+const $urlError = $('urlError');
+const $nameConfirmBtn = $('nameConfirmBtn');
+const $productDirInput = $('productDirInput');
+const $productDirError = $('productDirError');
+const $productDirBrowseBtn = $('productDirBrowseBtn');
+const $rawDirInput = $('rawDirInput');
+const $rawDirBrowseBtn = $('rawDirBrowseBtn');
+
+const $settingsModal = $('settingsModal');
+const $settingsNameInput = $('settingsNameInput');
+const $settingsNameError = $('settingsNameError');
+const $settingsUrlInput = $('settingsUrlInput');
+const $settingsUrlError = $('settingsUrlError');
+const $settingsSaveBtn = $('settingsSaveBtn');
+const $settingsCancelBtn = $('settingsCancelBtn');
+const $settingsLink = $('settingsLink');
+const $settingsClearRows = $('settingsClearRows');
+const $settingsRain = $('settingsRain');
+const $settingsProductDirInput = $('settingsProductDirInput');
+const $settingsRawDirInput = $('settingsRawDirInput');
+const $settingsProductDirBrowseBtn = $('settingsProductDirBrowseBtn');
+const $settingsRawDirBrowseBtn = $('settingsRawDirBrowseBtn');
+
+const $updateBar = $('updateBar');
+const $updateBarText = $('updateBarText');
+const $updateRestartBtn = $('updateRestartBtn');
 
 // ============================================================
 // 状态
 // ============================================================
 let running = false;
 let logCount = 0;
-const MAX_LOG = 100;
+const MAX_LOG = 300;
+
+let visualLevel = 1;        // 0=LOW 1=MID 2=MAX
+let rainEnabled = true;     // MAX 档是否开数字雨
+let sheetCollapsed = false;
+let todayCount = 0;
+
+const LEVEL_CLASS = ['v-low', 'v-mid', 'v-max'];
 
 // ============================================================
-// 日期时间
+// 视觉档位
 // ============================================================
-function updateDateTime() {
-  const now = new Date();
-  const md = `${now.getMonth() + 1}.${now.getDate()}`;
-  const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  $headerDate.textContent = `${md} · ${hm}`;
+// 各档对应的系统标题栏按钮配色（底色跟界面一致，图标色取档位的灰绿）
+const TITLEBAR_THEME = [
+  { color: '#0d1117', symbolColor: '#8b949e' },   // LOW
+  { color: '#050a06', symbolColor: '#8fe8a0' },   // MID
+  { color: '#000000', symbolColor: '#5ef08a' },   // MAX
+];
+
+function applyVisual(lv) {
+  visualLevel = Math.max(0, Math.min(2, Number(lv) || 0));
+  document.body.classList.remove('v-low', 'v-mid', 'v-max');
+  document.body.classList.add(LEVEL_CLASS[visualLevel]);
+  try { window.api.setTitleBarTheme(TITLEBAR_THEME[visualLevel]); } catch (_) {}
+  $visSlider.dataset.pos = String(visualLevel);
+  $visSlider.querySelectorAll('.seg').forEach((el) => {
+    el.classList.toggle('on', Number(el.dataset.lv) === visualLevel);
+  });
+  // 标题大小写跟档位走（LOW 用小写，更像开发工具）
+  $appTitle.textContent = visualLevel === 0 ? 'feishu-auto-upload' : 'FEISHU-AUTO-UPLOAD';
+  document.querySelectorAll('.meta .k').forEach((el) => {
+    const t = el.textContent.trim();
+    el.textContent = (visualLevel === 0 ? t.toLowerCase() : t.toUpperCase()).padEnd(6, ' ') + ' ';
+  });
+  if (visualLevel === 2 && rainEnabled) startRain(); else stopRain();
 }
 
+$visSlider.addEventListener('click', async (e) => {
+  const seg = e.target.closest('.seg');
+  if (!seg) return;
+  applyVisual(seg.dataset.lv);
+  try {
+    const cfg = (await window.api.getConfig()) || {};
+    cfg.visualLevel = visualLevel;
+    await window.api.saveConfig(cfg);
+  } catch (_) {}
+});
+
+// ============================================================
+// 数字雨（仅 MAX 档）
+// ============================================================
+let rainTimer = null;
+function startRain() {
+  if (rainTimer) return;
+  const ctx = $rain.getContext('2d');
+  const GLYPH = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﬧﬨ0123456789ABCDEF';
+  const fs = 14;
+  let drops = [];
+  const fit = () => {
+    $rain.width = window.innerWidth;
+    $rain.height = window.innerHeight;
+    const cols = Math.max(1, Math.floor($rain.width / fs));
+    drops = new Array(cols).fill(0).map(() => Math.random() * $rain.height / fs);
+  };
+  fit();
+  window.addEventListener('resize', fit);
+  $rain._fit = fit;
+  rainTimer = setInterval(() => {
+    ctx.fillStyle = 'rgba(0,0,0,0.09)';
+    ctx.fillRect(0, 0, $rain.width, $rain.height);
+    ctx.font = fs + 'px monospace';
+    for (let i = 0; i < drops.length; i++) {
+      ctx.fillStyle = Math.random() > 0.97 ? '#d6ffe4' : '#2ecc71';
+      ctx.fillText(GLYPH[Math.floor(Math.random() * GLYPH.length)], i * fs, drops[i] * fs);
+      if (drops[i] * fs > $rain.height && Math.random() > 0.975) drops[i] = 0;
+      drops[i] += 0.55;
+    }
+  }, 70);
+}
+function stopRain() {
+  if (rainTimer) { clearInterval(rainTimer); rainTimer = null; }
+  if ($rain._fit) { window.removeEventListener('resize', $rain._fit); $rain._fit = null; }
+  try { $rain.getContext('2d').clearRect(0, 0, $rain.width, $rain.height); } catch (_) {}
+}
+
+// ============================================================
+// 表格收起 / 展开
+// ============================================================
+function applySheet(collapsed) {
+  sheetCollapsed = !!collapsed;
+  $app.classList.toggle('collapsed', sheetCollapsed);
+  $tableMount.classList.toggle('shut', sheetCollapsed);
+  $tableMount.classList.toggle('open', !sheetCollapsed);
+  $logList.classList.toggle('big', sheetCollapsed);
+  $logList.classList.toggle('small', !sheetCollapsed);
+  if (sheetCollapsed) window.api.hideTableView();
+  else window.api.showTableView();
+}
+
+$sheetToggle.addEventListener('click', () => applySheet(!sheetCollapsed));
+
+// ============================================================
+// 信息行
+// ============================================================
+function updateDateTime() {
+  const n = new Date();
+  $mDate.textContent = `${n.getMonth() + 1}.${n.getDate()}`;
+}
 updateDateTime();
 setInterval(updateDateTime, 30000);
 
 // ============================================================
-// 日志
+// 日志 —— 四列：时间 / 级别 / 内容 / 落点单元格
+//
+// 从日志文本里把「落点」和「行号」抽出来单独成列，这样竖着能对齐成列，
+// 一眼能看出每个文件落在哪个格子。抽不出来就显示 —。
 // ============================================================
+const LV_MAP = {
+  done:     { lv: 'DONE', cls: 'ok' },
+  uploading:{ lv: 'UP',   cls: 'up' },
+  found:    { lv: 'NEW',  cls: 'inf' },
+  info:     { lv: 'SYS',  cls: 'inf' },
+  warn:     { lv: 'WARN', cls: 'ins' },
+  error:    { lv: 'ERR',  cls: 'err2' },
+  skip:     { lv: 'SKIP', cls: 'inf' },
+};
+
+// 从消息里提取单元格地址（D5 / E12 这种）
+function pickCell(msg) {
+  const arrow = msg.match(/→\s*([A-Z]{1,3}\d+)\b/);
+  if (arrow) return arrow[1];
+  const target = msg.match(/目标:\s*([A-Z]{1,3}\d+)\b/);
+  if (target) return target[1];
+  const row = msg.match(/第\s*(\d+)\s*行/);
+  if (row) return '行' + row[1];
+  const any = msg.match(/\b([A-Z]{1,3}\d+)\b/);
+  if (any) return any[1];
+  return '—';
+}
+
+// 消息瘦身：去掉已经单独成列的信息和缩进
+function slimMessage(msg) {
+  return msg
+    .replace(/^\s+/, '')
+    .replace(/^✓\s*完成:\s*/, '')
+    .replace(/^上传:\s*/, '')
+    .replace(/^发现\s*\(第\s*\d+\s*个\):\s*/, '')
+    .replace(/\s*→\s*[A-Z]{1,3}\d+\s*$/, '')
+    .replace(/^\d{4}-[^-]+-/, '')          // 文件名日期和用户名前缀
+    .replace(/\.(mp4|mov|avi|mkv)$/i, '')
+    .trim() || msg.trim();
+}
+
 function addLog(type, message) {
   const now = new Date();
-  const h = String(now.getHours()).padStart(2, '0');
-  const m = String(now.getMinutes()).padStart(2, '0');
-  const s = String(now.getSeconds()).padStart(2, '0');
-  const time = `${h}:${m}:${s}`;
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((n) => String(n).padStart(2, '0')).join(':');
 
-  const el = document.createElement('div');
-  el.className = `log-item type-${type}`;
-  el.innerHTML = `<span class="time">${time}</span>${escapeHtml(message)}`;
+  const map = LV_MAP[type] || { lv: 'SYS', cls: 'inf' };
+  const cell = pickCell(message);
+  const text = slimMessage(message);
 
-  // 移除空状态提示
   if (logCount === 0) {
     const empty = $logList.querySelector('.log-empty');
     if (empty) empty.remove();
   }
 
+  const el = document.createElement('div');
+  el.className = `lrow ${map.cls}`;
+  el.innerHTML =
+    `<span class="c-t">${time}</span>` +
+    `<span class="c-l">${map.lv}</span>` +
+    `<span class="c-m" title="${escapeHtml(message.trim())}">${escapeHtml(text)}</span>` +
+    `<span class="c-r">${escapeHtml(cell)}</span>`;
+
   $logList.appendChild(el);
   logCount++;
-
-  // 限制数量
-  while (logCount > MAX_LOG) {
-    $logList.firstChild.remove();
-    logCount--;
-  }
-
-  // 自动滚到底部
+  while (logCount > MAX_LOG) { $logList.firstChild.remove(); logCount--; }
   $logList.scrollTop = $logList.scrollHeight;
+
+  // 顺带维护信息行
+  if (type === 'done') {
+    todayCount++;
+    $mFiles.textContent = String(todayCount);
+    const m = cell.match(/^[A-Z]+(\d+)$/);
+    if (m) $mRow.textContent = m[1];
+  }
+  if (type === 'uploading' || type === 'found') $mNow.textContent = text.slice(0, 18);
 }
 
 function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
+  const d = document.createElement('div');
+  d.textContent = String(str);
+  return d.innerHTML;
 }
 
 // ============================================================
-// 状态 UI — 和浮窗一致的 CSS class 驱动
+// 运行状态
 // ============================================================
 function setRunning(r) {
   running = r;
-
-  // 清旧状态类
-  $statusBar.classList.remove('state-running', 'state-stopped', 'state-error', 'uploading');
-
+  $statusBar.classList.remove('state-running', 'state-stopped', 'state-error');
   if (r) {
-    $toggleBtn.textContent = '停止';
-    $toggleBtn.className = 'btn btn-stop';
+    $toggleBtn.innerHTML = '<span class="ic">■</span>STOP';
+    $toggleBtn.classList.add('stop');
     $statusBar.classList.add('state-running');
-    $statusText.textContent = '监控中…';
+    $statusText.textContent = 'RUNNING';
   } else {
-    $toggleBtn.textContent = '启动';
-    $toggleBtn.className = 'btn btn-start';
+    $toggleBtn.innerHTML = '<span class="ic">▶</span>START';
+    $toggleBtn.classList.remove('stop');
     $statusBar.classList.add('state-stopped');
-    $statusText.textContent = '已停止';
-    $statusSub.textContent = '';
+    $statusText.textContent = 'STOPPED';
+    $mNow.textContent = '—';
   }
 }
 
-// ============================================================
-// 按钮事件
-// ============================================================
 $toggleBtn.addEventListener('click', async () => {
   if (running) {
-    const confirmed = await window.api.showConfirm('确定要停止监控吗？');
-    if (!confirmed) return;
+    const ok = await window.api.showConfirm('确定要停止监控吗？');
+    if (!ok) return;
     $toggleBtn.disabled = true;
-    $toggleBtn.textContent = '停止中…';
+    $toggleBtn.innerHTML = '<span class="ic">■</span>STOPPING';
     await window.api.stopMonitor();
     $toggleBtn.disabled = false;
   } else {
     $toggleBtn.disabled = true;
-    $toggleBtn.textContent = '启动中…';
-    const result = await window.api.startMonitor();
+    $toggleBtn.innerHTML = '<span class="ic">▶</span>STARTING';
+    const r = await window.api.startMonitor();
     $toggleBtn.disabled = false;
-    if (!result.success) {
-      addLog('error', result.message || '启动失败');
-    }
+    if (!r.success) addLog('error', r.message || '启动失败');
   }
 });
 
 // ============================================================
-// 设置弹窗
+// 设置
 // ============================================================
 $settingsLink.addEventListener('click', async () => {
-  const cfg = await window.api.getConfig();
-  $settingsNameInput.value = (cfg && cfg.userName) || '';
-  $settingsUrlInput.value = (cfg && cfg.tableUrl) || '';
-  $settingsProductDirInput.value = (cfg && cfg.productDir) || '';
-  $settingsRawDirInput.value = (cfg && cfg.rawDir) || '';
-  $settingsClearRows.checked = (cfg && cfg.clearPreviousRows) || false;
+  const cfg = (await window.api.getConfig()) || {};
+  $settingsNameInput.value = cfg.userName || '';
+  $settingsUrlInput.value = cfg.tableUrl || '';
+  $settingsProductDirInput.value = cfg.productDir || '';
+  $settingsRawDirInput.value = cfg.rawDir || '';
+  $settingsClearRows.checked = !!cfg.clearPreviousRows;
+  $settingsRain.checked = cfg.rainEnabled !== false;
   $settingsNameError.classList.add('hidden');
   $settingsUrlError.classList.add('hidden');
   $settingsModal.classList.remove('hidden');
@@ -165,102 +317,141 @@ $settingsLink.addEventListener('click', async () => {
   $settingsNameInput.focus();
 });
 
-$settingsCancelBtn.addEventListener('click', () => {
+function closeSettings() {
   $settingsModal.classList.add('hidden');
-  window.api.showTableView();
-});
+  if (!sheetCollapsed) window.api.showTableView();
+}
+
+$settingsCancelBtn.addEventListener('click', closeSettings);
 
 $settingsSaveBtn.addEventListener('click', async () => {
   const name = $settingsNameInput.value.trim();
   const url = $settingsUrlInput.value.trim();
   const productDir = $settingsProductDirInput.value.trim();
   const rawDir = $settingsRawDirInput.value.trim();
+
   let ok = true;
   if (!name) { $settingsNameError.classList.remove('hidden'); ok = false; }
-  else { $settingsNameError.classList.add('hidden'); }
+  else $settingsNameError.classList.add('hidden');
   if (!url) { $settingsUrlError.classList.remove('hidden'); ok = false; }
-  else { $settingsUrlError.classList.add('hidden'); }
+  else $settingsUrlError.classList.add('hidden');
   if (!productDir) { addLog('warn', '成品目录不能为空'); ok = false; }
   if (!ok) return;
 
-  await window.api.saveConfig({ userName: name, tableUrl: url, productDir, rawDir, firstRun: false, clearPreviousRows: $settingsClearRows.checked });
-  $settingsModal.classList.add('hidden');
-  window.api.showTableView();
+  rainEnabled = $settingsRain.checked;
+  await window.api.saveConfig({
+    userName: name, tableUrl: url, productDir, rawDir,
+    firstRun: false,
+    clearPreviousRows: $settingsClearRows.checked,
+    visualLevel, rainEnabled,
+  });
+  closeSettings();
+  applyVisual(visualLevel);   // 数字雨开关可能变了
   addLog('info', `设置已更新: ${name}`);
 });
 
-// 回车保存
-$settingsNameInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $settingsSaveBtn.click();
-});
-$settingsUrlInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $settingsSaveBtn.click();
+[$settingsNameInput, $settingsUrlInput].forEach((el) => {
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') $settingsSaveBtn.click(); });
 });
 
 // ============================================================
-// 首次使用弹窗
+// 首次使用
 // ============================================================
 $nameConfirmBtn.addEventListener('click', async () => {
   const name = $nameInput.value.trim();
   const url = $urlInput.value.trim();
   const productDir = $productDirInput.value.trim();
   const rawDir = $rawDirInput.value.trim();
+
   let ok = true;
   if (!name) { $nameError.classList.remove('hidden'); ok = false; }
-  else { $nameError.classList.add('hidden'); }
+  else $nameError.classList.add('hidden');
   if (!url) { $urlError.classList.remove('hidden'); ok = false; }
-  else { $urlError.classList.add('hidden'); }
+  else $urlError.classList.add('hidden');
   if (!productDir) { $productDirError.classList.remove('hidden'); ok = false; }
-  else { $productDirError.classList.add('hidden'); }
+  else $productDirError.classList.add('hidden');
   if (!ok) return;
 
-  await window.api.saveConfig({ userName: name, tableUrl: url, productDir, rawDir: rawDir || '', firstRun: false, activated: true });
+  await window.api.saveConfig({
+    userName: name, tableUrl: url, productDir, rawDir: rawDir || '',
+    firstRun: false, activated: true, visualLevel, rainEnabled,
+  });
   $firstRunModal.classList.add('hidden');
-  addLog('info', `欢迎！你的名字: ${name}，表格已关联`);
+  addLog('info', `欢迎，${name}，表格已关联`);
   addLog('info', `成品目录: ${productDir}`);
   if (rawDir) addLog('info', `原始素材目录: ${rawDir}`);
 });
 
-$nameInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $urlInput.focus();
-});
-$urlInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $nameConfirmBtn.click();
-});
+$nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') $urlInput.focus(); });
+$urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') $productDirInput.focus(); });
 
 // ============================================================
-// 目录浏览按钮
+// 目录浏览
 // ============================================================
 async function browseDir(input) {
   const dir = await window.api.selectDirectory();
   if (dir) input.value = dir;
 }
-
 $productDirBrowseBtn.addEventListener('click', () => browseDir($productDirInput));
 $rawDirBrowseBtn.addEventListener('click', () => browseDir($rawDirInput));
 $settingsProductDirBrowseBtn.addEventListener('click', () => browseDir($settingsProductDirInput));
 $settingsRawDirBrowseBtn.addEventListener('click', () => browseDir($settingsRawDirInput));
 
 // ============================================================
-// IPC 事件监听
+// 激活
+// ============================================================
+$activationBtn.addEventListener('click', async () => {
+  const code = $activationInput.value.trim();
+  if (!code) {
+    $activationError.textContent = '▲ 请输入激活码';
+    $activationError.classList.remove('hidden');
+    return;
+  }
+  $activationBtn.disabled = true;
+  $activationBtn.textContent = 'VERIFYING';
+  try {
+    const r = await window.api.activate(code);
+    if (r.valid) {
+      const cfg = (await window.api.getConfig()) || {};
+      cfg.activated = true;
+      await window.api.saveConfig(cfg);
+      $activationModal.classList.add('hidden');
+      $firstRunModal.classList.remove('hidden');
+      setTimeout(() => $nameInput.focus(), 100);
+    } else {
+      $activationError.textContent = '▲ ' + (r.reason || '激活码无效');
+      $activationError.classList.remove('hidden');
+    }
+  } catch (_) {
+    $activationError.textContent = '▲ 验证失败，请重试';
+    $activationError.classList.remove('hidden');
+  }
+  $activationBtn.disabled = false;
+  $activationBtn.textContent = 'ACTIVATE';
+});
+
+$activationInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $activationBtn.click();
+});
+
+// ESC 关设置
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$settingsModal.classList.contains('hidden')) closeSettings();
+});
+
+// ============================================================
+// IPC
 // ============================================================
 window.api.onLogMessage(({ type, message }) => {
   addLog(type, message);
-
-  // 根据日志类型更新状态栏动画（和浮窗一致）
-  if (type === 'uploading') {
-    $statusBar.classList.add('uploading');
-    $statusText.textContent = '上传中…';
-  } else if (type === 'error') {
+  if (type === 'error') {
+    $statusBar.classList.remove('state-running', 'state-stopped');
     $statusBar.classList.add('state-error');
-    $statusText.textContent = '出错';
-  } else if (type === 'found' || type === 'done' || type === 'info') {
-    // 恢复监控中状态（如果正在运行）
-    if (running) {
-      $statusBar.classList.remove('uploading', 'state-error');
-      $statusBar.classList.add('state-running');
-      $statusText.textContent = '监控中…';
-    }
+    $statusText.textContent = 'ERROR';
+  } else if (running && $statusBar.classList.contains('state-error')) {
+    $statusBar.classList.remove('state-error');
+    $statusBar.classList.add('state-running');
+    $statusText.textContent = 'RUNNING';
   }
 });
 
@@ -269,60 +460,12 @@ window.api.onStatusChanged(({ running: r }) => {
   $toggleBtn.disabled = false;
 });
 
-// ============================================================
-// 日志展开/收起
-// ============================================================
-
-// ============================================================
-// 激活
-// ============================================================
-$activationBtn.addEventListener('click', async () => {
-  const code = $activationInput.value.trim();
-  if (!code) {
-    $activationError.textContent = '请输入激活码';
-    $activationError.classList.remove('hidden');
-    return;
-  }
-  $activationBtn.disabled = true;
-  $activationBtn.textContent = '验证中…';
-  try {
-    const result = await window.api.activate(code);
-    if (result.valid) {
-      // 标记已激活
-      const cfg = await window.api.getConfig() || {};
-      cfg.activated = true;
-      await window.api.saveConfig(cfg);
-      $activationModal.classList.add('hidden');
-      // 进入首次使用
-      $firstRunModal.classList.remove('hidden');
-      setTimeout(() => $nameInput.focus(), 100);
-    } else {
-      $activationError.textContent = result.reason || '激活码无效';
-      $activationError.classList.remove('hidden');
-    }
-  } catch (e) {
-    $activationError.textContent = '验证失败，请重试';
-    $activationError.classList.remove('hidden');
-  }
-  $activationBtn.disabled = false;
-  $activationBtn.textContent = '激活';
-});
-
-$activationInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $activationBtn.click();
-});
-
-// ============================================================
-// 热更新
-// ============================================================
 window.api.onUpdateAvailable(({ version }) => {
-  $updateBarText.textContent = `发现新版本 v${version}，已自动更新，重启后生效`;
+  $updateBarText.textContent = `发现新版本 v${version}，已下载，重启后生效`;
   $updateBar.classList.remove('hidden');
 });
 
-$updateRestartBtn.addEventListener('click', async () => {
-  await window.api.restartApp();
-});
+$updateRestartBtn.addEventListener('click', () => window.api.restartApp());
 
 // ============================================================
 // 初始化
@@ -330,12 +473,12 @@ $updateRestartBtn.addEventListener('click', async () => {
 async function init() {
   const cfg = await window.api.getConfig();
 
-  // 更新路径信息
-  if (cfg && cfg.productDir) {
-    $statusSub.textContent = `成品: ${cfg.productDir}`;
-  }
+  if (cfg && cfg.appVersion) $appVer.textContent = 'v' + cfg.appVersion;
+  // Mac 的窗口圆点在左上角，头部留白要换边（见 style.css 的 .is-mac）
+  if (cfg && cfg.platform === 'darwin') document.body.classList.add('is-mac');
+  rainEnabled = !cfg || cfg.rainEnabled !== false;
+  applyVisual(cfg && cfg.visualLevel !== undefined ? cfg.visualLevel : 1);
 
-  // 先检查激活状态
   if (!cfg || !cfg.activated) {
     $activationModal.classList.remove('hidden');
     setTimeout(() => $activationInput.focus(), 100);
@@ -343,16 +486,13 @@ async function init() {
   }
 
   if (!cfg || cfg.firstRun !== false) {
-    // 首次使用
     $firstRunModal.classList.remove('hidden');
     setTimeout(() => $nameInput.focus(), 100);
   }
 
-  // 恢复运行状态
-  const status = await window.api.getStatus();
-  if (status && status.running) {
-    setRunning(true);
-  }
+  const st = await window.api.getStatus();
+  if (st && st.running) setRunning(true);
+  else setRunning(false);
 }
 
 init();

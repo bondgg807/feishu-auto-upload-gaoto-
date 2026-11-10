@@ -30,19 +30,22 @@ function setApp(app) { _app = app; }
 // ============================================================
 const CONFIG = {
   get dataDir() {
-    if (_app && __dirname.includes('.asar')) {
-      return path.join(_app.getPath('appData'), '飞书自动上传', 'data');
-    }
-    return path.join(__dirname, 'data');
+    return path.join(_app && _app.isPackaged ? path.dirname(process.execPath) : __dirname, 'data');
   },
   pollInterval: 3,
   maxRetries: 3,
   retryDelays: [10, 30, 60],
   selectors: {
+    // 注意：ud__native-input 是飞书 UD 组件库所有输入框的通用类，页面上有多个
+    // （字号框、查找框、下拉搜索框…）。不能用 querySelector 直接取第一个，
+    // 必须用 upload.js 的 findNameBox() 按「值是单元格地址」特征筛选。
     cellInput: 'input.ud__native-input',
+    formulaBar: '.formulabar__inputarea',
     dropCanvas: 'canvas.faster-single-canvas',
     tempFileId: '__temp_upload__',
   },
+  // 单元格地址格式，如 A1 / D12 / AB3，或区域 D2:D37
+  cellAddrPattern: '^[A-Z]{1,3}[1-9]\\d*(:[A-Z]{1,3}[1-9]\\d*)?$',
   videoExts: new Set(['.mp4', '.mov', '.avi', '.mkv', '.webm', '.flv', '.wmv']),
 };
 
@@ -79,11 +82,11 @@ function createDailyFolders() {
     for (const sub of ['前贴', 'ai']) {
       const subDir = path.join(rawDir, sub);
       if (fs.existsSync(subDir)) {
-        sendLog('info', `  子文件夹已存在: 原始素材/${today}/${sub}`);
+        sendLog('info', `  子文件夹已存在: 原始素材\\${today}\\${sub}`);
       } else {
         try {
           fs.mkdirSync(subDir, { recursive: true });
-          sendLog('info', `  已创建子文件夹: 原始素材/${today}/${sub}`);
+          sendLog('info', `  已创建子文件夹: 原始素材\\${today}\\${sub}`);
         } catch (e) {
           sendLog('warn', `  创建子文件夹失败 ${subDir}: ${e.message}`);
         }
@@ -93,11 +96,11 @@ function createDailyFolders() {
 
   const modifyDir = path.join(productDir, '修改');
   if (fs.existsSync(modifyDir)) {
-    sendLog('info', `  子文件夹已存在: 成品/${today}/修改`);
+    sendLog('info', `  子文件夹已存在: 成品\\${today}\\修改`);
   } else {
     try {
       fs.mkdirSync(modifyDir, { recursive: true });
-      sendLog('info', `  已创建子文件夹: 成品/${today}/修改`);
+      sendLog('info', `  已创建子文件夹: 成品\\${today}\\修改`);
     } catch (e) {
       sendLog('warn', `  创建子文件夹失败 ${modifyDir}: ${e.message}`);
     }
@@ -220,23 +223,35 @@ async function saveConfig(cfg) {
 // ============================================================
 // 状态管理
 // ============================================================
+// 状态版本 2：改为「只记结构、行号现算」的版式模型（layout），
+// 不再有 keywords/keywordOrder/nextRow 那套固定 3 行预留的结构。
+const STATE_VERSION = 2;
+
+function freshState() {
+  return {
+    version: STATE_VERSION,
+    layout: null,          // 由 upload.emptyLayout() 初始化
+    usedRows: 1,           // 表格里已用到第几行（第 1 行是表头）
+    processedFiles: {},
+    lastDate: getTodayMD(),
+  };
+}
+
 function loadState() {
   try {
     if (fs.existsSync(getStateFile())) {
       const s = JSON.parse(fs.readFileSync(getStateFile(), 'utf-8'));
+      // 旧版状态（固定 3 行预留那套）与新版式不兼容，直接重建
+      if (!s || s.version !== STATE_VERSION) {
+        sendLog('info', '检测到旧版状态文件，已按新版式重建');
+        return freshState();
+      }
       return s;
     }
   } catch (e) {
     sendLog('error', `状态文件读取失败，从头开始: ${e.message}`);
   }
-  return {
-    version: 1,
-    keywords: {},
-    keywordOrder: [],
-    nextRow: 2,
-    processedFiles: {},
-    lastDate: getTodayMD(),
-  };
+  return freshState();
 }
 
 function saveState(s) {
@@ -262,7 +277,7 @@ module.exports = {
   get closeAction() { return closeAction; }, set closeAction(v) { closeAction = v; },
   get state() { return state; }, set state(v) { state = v; },
   get seen() { return seen; }, set seen(v) { seen = v; },
-  setApp,
+  setApp, STATE_VERSION, freshState,
   CONFIG, sleep, getTodayMD, getDatePrefix, getTodayDir, createDailyFolders,
   isVideoFile, isUuidTempFile, getStateFile, getLogFile, cleanOldLogs, getConfigFile, getTableConfig,
   sendLog, sendStatus, sendFloatProgress, sendFloatStatus,

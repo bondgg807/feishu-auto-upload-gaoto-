@@ -14,6 +14,23 @@ const browser = require('./browser');
 const upload = require('./upload');
 const monitor = require('./monitor');
 
+// ============================================================
+// 单实例锁
+// 必须在 appendSwitch 之前抢锁：CDP 端口是 Chromium 启动时绑定的，
+// 第二个实例若走到那一步，会先因 9222 被占用而报错。
+// 抢不到锁说明已有实例在运行，直接退出，由已有实例把窗口显示出来。
+// ============================================================
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!core.mainWindow || core.mainWindow.isDestroyed()) return;
+    if (core.mainWindow.isMinimized()) core.mainWindow.restore();
+    showMainWindow();
+  });
+}
+
 // CDP 端口
 app.commandLine.appendSwitch('remote-debugging-port', '9222');
 core.setApp(app);
@@ -25,11 +42,6 @@ process.on('uncaughtException', (err) => {
       `[${new Date().toISOString()}] ${err && err.stack || err}\n`);
   } catch (_) {}
 });
-
-// setPath 必须在 app.whenReady() 之前调用
-if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
-const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
-app.setPath('userData', electronDataDir);
 
 // ============================================================
 // 激活码校验
@@ -172,6 +184,13 @@ function makeMultiSizeIcon(sizes) {
 // ============================================================
 function createTray() {
   const icon = makeMultiSizeIcon([{ size: 16, scale: 1 }, { size: 32, scale: 2 }]);
+
+  // macOS 菜单栏图标必须是「模板图像」：系统按深色/浅色菜单栏自动反色，
+  // 否则绿色圆标在浅色菜单栏上会很突兀，而且不随系统主题变化。
+  if (process.platform === 'darwin') {
+    try { icon.setTemplateImage(true); } catch (_) {}
+  }
+
   core.tray = new Tray(icon);
   core.tray.setToolTip('飞书视频自动上传');
 
@@ -306,13 +325,21 @@ function createWindow() {
   ]);
 
   core.mainWindow = new BrowserWindow({
-    width: 960, height: 750, resizable: true,
+    width: 960, height: 750, minWidth: 960, minHeight: 750, resizable: true,
     icon: appIcon,
-    backgroundColor: '#1a1d23',
+    backgroundColor: '#0d1117',
+    // 隐藏系统标题栏，只留窗口控制按钮（由系统绘制）。
+    // Windows：按钮在右上角，颜色可指定（titleBarOverlay）。原先只写了
+    //   titleBarOverlay 却没写 titleBarStyle，配置不生效，所以一直是默认样式。
+    // macOS：'hiddenInset' 保留左上角三个红黄绿圆点并内缩一点，
+    //   颜色由系统控制、不可指定，所以 titleBarOverlay 不传。
+    titleBarStyle: process.platform === 'win32' ? 'hidden'
+      : process.platform === 'darwin' ? 'hiddenInset' : 'default',
     titleBarOverlay: process.platform === 'win32' ? {
-      color: '#1a1d23', symbolColor: '#99a0aa', height: 32,
+      color: '#0d1117', symbolColor: '#8b949e', height: 34,
     } : undefined,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : undefined,
+    // Mac 上圆点按钮占左上角，头部要留出左侧空间（见 renderer/style.css 的 .is-mac）
+    trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 12 } : undefined,
     title: '飞书视频自动上传',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -322,8 +349,6 @@ function createWindow() {
 
   core.mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   core.mainWindow.setMenuBarVisibility(false);
-  core.mainWindow.show();
-  core.mainWindow.focus();
 
   core.mainWindow.on('closed', () => { core.mainWindow = null; });
 
@@ -373,10 +398,20 @@ function setupIPC() {
 
   ipcMain.handle('is-activated', () => isActivated());
 
-  ipcMain.handle('get-config', () => core.config);
+  // 附上版本号给界面显示。只在返回值上加，不写进配置文件，
+  // 否则存档里会留一个过期的版本号字段。
+  ipcMain.handle('get-config', () => {
+    if (!core.config) return null;
+    return Object.assign({}, core.config, {
+      appVersion: app.getVersion(),
+      platform: process.platform,     // 界面要据此调整标题栏留白（Mac 圆点在左）
+    });
+  });
 
   ipcMain.handle('save-config', async (_event, cfg) => {
     if (core.config && core.config.activated) cfg.activated = true;
+    delete cfg.appVersion;          // 界面传回来的也要摘掉
+    delete cfg.platform;
     return await core.saveConfig(cfg);
   });
 
@@ -388,14 +423,13 @@ function setupIPC() {
     core.state = core.loadState();
 
     const prevDate = core.state.lastDate;
-    const prevNextRow = core.state.nextRow;
+    const prevUsedRows = core.state.usedRows || 1;
 
     const today = core.getTodayMD();
     if (core.state.lastDate !== today) {
       core.sendLog('info', `日期变更: ${core.state.lastDate} → ${today}，重置表格状态`);
-      core.state.keywords = {};
-      core.state.keywordOrder = [];
-      core.state.nextRow = 2;
+      core.state.layout = null;
+      core.state.usedRows = 1;
       core.state.processedFiles = {};
       core.state.lastDate = today;
       core.saveState(core.state);
@@ -404,8 +438,8 @@ function setupIPC() {
     core.seen = {};
     for (const [fp] of Object.entries(core.state.processedFiles || {})) {
       try {
-        const normPath = path.normalize(fp);
-        core.seen[normPath] = fs.statSync(normPath).mtimeMs;
+        const winPath = fp.replace(/\//g, '\\');
+        core.seen[winPath] = fs.statSync(winPath).mtimeMs;
       } catch (_) {}
     }
 
@@ -424,11 +458,11 @@ function setupIPC() {
 
     const todayDir = core.getTodayDir();
     if (fs.existsSync(todayDir)) {
-      core.sendLog('info', `当天文件夹已存在: 成品/${today}`);
+      core.sendLog('info', `当天文件夹已存在: 成品\\${today}`);
     } else {
       try {
         fs.mkdirSync(todayDir, { recursive: true });
-        core.sendLog('info', `已创建当天文件夹: 成品/${today}`);
+        core.sendLog('info', `已创建当天文件夹: 成品\\${today}`);
       } catch (e) {
         core.sendLog('error', `创建文件夹失败: ${e.message}`);
       }
@@ -436,11 +470,11 @@ function setupIPC() {
     if (core.config && core.config.rawDir) {
       const rawDir = path.join(core.config.rawDir, today);
       if (fs.existsSync(rawDir)) {
-        core.sendLog('info', `当天文件夹已存在: 原始素材/${today}`);
+        core.sendLog('info', `当天文件夹已存在: 原始素材\\${today}`);
       } else {
         try {
           fs.mkdirSync(rawDir, { recursive: true });
-          core.sendLog('info', `已创建当天文件夹: 原始素材/${today}`);
+          core.sendLog('info', `已创建当天文件夹: 原始素材\\${today}`);
         } catch (e) {
           core.sendLog('error', `创建文件夹失败: ${e.message}`);
         }
@@ -451,9 +485,12 @@ function setupIPC() {
     core.sendLog('info', '正在打开飞书表格...');
     try { await browser.ensureBrowser(); } catch (e) { core.sendLog('error', `浏览器启动失败: ${e.message}`); }
 
-    if (core.config && core.config.clearPreviousRows && prevDate && prevDate !== today && prevNextRow > 2) {
+    // 跨天：整行删除昨天用过的行，表格回到只剩表头
+    if (core.config && core.config.clearPreviousRows && prevDate && prevDate !== today && prevUsedRows > 1) {
       try {
-        await upload.clearTableRows(2, prevNextRow - 1);
+        const page = core.playwrightCtx.page;
+        if (page) await upload.deleteRowRange(page, 2, prevUsedRows);
+        else core.sendLog('warn', '浏览器未就绪，跳过往期行清理');
       } catch (e) {
         core.sendLog('warn', `清除往期行失败: ${e.message}`);
       }
@@ -490,6 +527,20 @@ function setupIPC() {
     });
     if (canceled || filePaths.length === 0) return null;
     return filePaths[0];
+  });
+
+  // 档位切换时同步系统标题栏按钮的配色，否则三个按钮会和界面脱节
+  ipcMain.on('set-titlebar-theme', (_event, { color, symbolColor }) => {
+    if (process.platform !== 'win32') return;
+    if (!core.mainWindow || core.mainWindow.isDestroyed()) return;
+    try {
+      core.mainWindow.setTitleBarOverlay({
+        color: String(color || '#0d1117'),
+        symbolColor: String(symbolColor || '#8b949e'),
+        height: 34,
+      });
+      core.mainWindow.setBackgroundColor(String(color || '#0d1117'));
+    } catch (_) {}
   });
 
   ipcMain.on('hide-table-view', () => {
@@ -579,19 +630,11 @@ function safeRmDir(dir) {
 }
 
 function checkPatchUpdate() {
-  // Electron 修补过的 fs 在 asar 目录操作时会持锁，必须先关闭
+  // Windows 上 Electron 的 ASAR 补丁 fs 会锁定文件，必须关闭
   process.noAsar = true;
   try {
-    let patchDir;
-    if (process.platform === 'darwin') {
-      // Mac: process.execPath = .../飞书自动上传.app/Contents/MacOS/飞书自动上传
-      // patch 放在 .app 包体同级目录，用户可直接看到
-      const contentsDir = path.dirname(path.dirname(process.execPath));
-      const appBundleDir = path.dirname(contentsDir);
-      patchDir = path.join(path.dirname(appBundleDir), 'patch');
-    } else {
-      patchDir = path.join(path.dirname(process.execPath), 'patch');
-    }
+    const exeDir = path.dirname(process.execPath);
+    const patchDir = path.join(exeDir, 'patch');
     const patchAsar = path.join(patchDir, 'app.asar');
     const patchJson = path.join(patchDir, 'patch.json');
 
@@ -624,6 +667,14 @@ function checkPatchUpdate() {
 // 应用启动
 // ============================================================
 app.whenReady().then(async () => {
+  // 抢锁失败的实例不建窗口（app.quit() 是异步的，否则会闪一下）
+  if (!gotTheLock) return;
+
+  if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
+
+  const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
+  app.setPath('userData', electronDataDir);
+
   core.cleanOldLogs();
   loadUsedActivations();
   core.config = core.loadConfig();

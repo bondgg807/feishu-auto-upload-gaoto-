@@ -9,3 +9,20 @@ node_modules/
 
 # 备份文件
 *.bak
+icon_256_backup.png
+
+# 补丁产物（每次构建重新生成）
+patch/
+
+# 系统杂物
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# 日志
+*.log

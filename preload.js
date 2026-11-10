@@ -39,6 +39,12 @@ contextBridge.exposeInMainWorld('api', {
   hideTableView: () => ipcRenderer.send('hide-table-view'),
   showTableView: () => ipcRenderer.send('show-table-view'),
 
+  // 档位切换时同步系统标题栏按钮配色
+  setTitleBarTheme: (t) => ipcRenderer.send('set-titlebar-theme', {
+    color: String((t && t.color) || ''),
+    symbolColor: String((t && t.symbolColor) || ''),
+  }),
+
   // 热更新
   onUpdateAvailable: (callback) => ipcRenderer.on('update-available', (_event, data) => callback(data)),
   restartApp: () => ipcRenderer.invoke('update:restart'),

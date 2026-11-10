@@ -2,237 +2,127 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
+<title>监控状态</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  /* ============================================================
+     悬浮窗 — 固定 MAX 终端风格
+     方形边角、文字单行、进度从绿色方块那一侧出发
+     ============================================================ */
+  @font-face {
+    font-family: 'Share Tech Mono';
+    src: url('fonts/ShareTechMono.ttf') format('truetype');
+    font-weight: 400; font-style: normal; font-display: block;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
 
   html, body {
-    background: transparent;
+    width:100%; height:100vh;
+    background:transparent; overflow:hidden;
+    font-family:'Share Tech Mono','Microsoft YaHei',Consolas,monospace;
+    font-variant-numeric:tabular-nums;
+    user-select:none; cursor:grab;
   }
 
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "Segoe UI", sans-serif;
-    overflow: hidden;
-    user-select: none;
-    height: 100vh;
-    margin: 0;
-  }
-
-  /* ============================================================
-     灵动岛半胶囊 — 毛玻璃质感，可拖动，吸附边缘后形状翻转
-     默认：平顶贴屏幕顶部（edge-top）
-     ============================================================ */
   .island {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 166px;
-    height: 26px;
-    margin: 0 2px;
-    padding: 0 12px;
-    background: rgba(20, 20, 22, 0.55);
-    backdrop-filter: blur(24px) saturate(1.4);
-    -webkit-backdrop-filter: blur(24px) saturate(1.4);
-    border-radius: 0 0 18px 18px;
-    cursor: grab;
-    overflow: hidden;
-    white-space: nowrap;
-    transition: width 0.36s cubic-bezier(0.34, 1.56, 0.64, 1),
-                height 0.36s cubic-bezier(0.34, 1.56, 0.64, 1);
+    position:relative; overflow:hidden;
+    width:166px; height:26px;
+    border-radius:2px;                       /* 方形，不是胶囊 */
+    background:#000;
+    border:1px solid rgba(94,240,138,.55);
+    box-shadow:0 0 18px rgba(94,240,138,.28), 0 4px 16px rgba(0,0,0,.6);
+    display:flex; align-items:center;
+    transition:width .36s cubic-bezier(.34,1.56,.64,1),
+               height .36s cubic-bezier(.34,1.56,.64,1);
+  }
+  /* 扫描线 */
+  .island::after {
+    content:''; position:absolute; inset:0; pointer-events:none; z-index:6;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.3) 0 1px,transparent 1px 2px);
   }
 
-  .island.expanded {
-    width: 306px;
+  /* 横版（贴上/下边） */
+  .island.expanded { width:306px; }
+
+  /* 竖版（贴左/右边） */
+  .island.edge-left, .island.edge-right {
+    width:26px; height:166px; flex-direction:column;
+  }
+  .island.edge-left.expanded, .island.edge-right.expanded {
+    width:26px; height:306px;
   }
 
-  /* 吸附不同边缘时翻转形状 */
-  .island.edge-bottom { border-radius: 18px 18px 0 0; }
-  .island.edge-left   { border-radius: 0 18px 18px 0; }
-  .island.edge-right  { border-radius: 18px 0 0 18px; }
-
-  /* ---- 左右边缘：整体转为竖向排布，宽度与横版高度一致（26px），贴边一侧齐平 ---- */
-  .island.edge-left,
-  .island.edge-right {
-    flex-direction: column;
-    justify-content: center;
-    gap: 4px;
-    width: 26px;
-    height: 166px;
-    margin: 2px 0;
-    padding: 8px 0;
-  }
-
-  .island.edge-left  { margin-left: 0; }
-  .island.edge-right { margin-left: auto; margin-right: 0; }
-
-  .island.expanded.edge-left,
-  .island.expanded.edge-right {
-    height: 306px;
-  }
-
-  /* 竖向时文字竖排（上→下） */
-  .island.edge-left .text-col,
-  .island.edge-right .text-col {
-    writing-mode: vertical-rl;
-    align-items: center;
-  }
-
-  /* 进度填充层（旧版样式：绿色半透明推进 + 流光） */
+  /* ---- 进度填充：始终从绿色方块那一侧出发 ---- */
   .progress-fill {
-    position: absolute;
-    left: 0; top: 0; bottom: 0;
-    width: var(--pct, 0%);
-    background: rgba(34, 197, 94, 0.28);
-    transition: width 0.4s ease, height 0.4s ease;
-    z-index: 0;
+    position:absolute; z-index:1;
+    background:rgba(94,240,138,.42);
+    box-shadow:0 0 14px rgba(94,240,138,.4) inset;
   }
-
-  /* 竖向时进度从上往下填充 */
+  /* 横版：方块在左 → 左往右 */
+  .island .progress-fill {
+    left:0; top:0; bottom:0; width:var(--pct,0%);
+    transition:width .4s ease;
+  }
+  /* 竖版：方块在上 → 上往下 */
   .island.edge-left .progress-fill,
   .island.edge-right .progress-fill {
-    left: 0; right: 0; top: 0; bottom: auto;
-    width: 100%;
-    height: var(--pct, 0%);
+    left:0; right:0; top:0; bottom:auto;
+    width:auto; height:var(--pct,0%);
+    transition:height .4s ease;
   }
 
-  .progress-fill::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg,
-      transparent 0%,
-      rgba(255, 255, 255, 0.10) 40%,
-      rgba(255, 255, 255, 0.18) 50%,
-      rgba(255, 255, 255, 0.10) 60%,
-      transparent 100%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 2s ease-in-out infinite;
+  /* ---- 内容 ---- */
+  .inner {
+    position:relative; z-index:4;
+    display:flex; align-items:center; gap:8px;
+    padding:0 9px; width:100%; min-width:0;
+  }
+  .island.edge-left .inner, .island.edge-right .inner {
+    flex-direction:column; padding:8px 0; gap:8px;
+    height:100%; justify-content:flex-start;
   }
 
-  @keyframes shimmer {
-    0%   { background-position: 200% 0; }
-    100% { background-position: -100% 0; }
-  }
+  /* 状态方块 */
+  .px { width:8px; height:8px; flex-shrink:0; background:rgba(94,240,138,.4); }
+  .state-running .px { background:#5ef08a; box-shadow:0 0 10px #5ef08a;
+    animation:pxblink 1.2s steps(1) infinite; }
+  .state-error .px { background:#ff6b6b; box-shadow:0 0 10px #ff6b6b; }
+  @keyframes pxblink { 0%,55%{opacity:1} 56%,100%{opacity:.25} }
 
-  /* 底部进度细条 */
-  .progress {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    width: var(--pct, 0%);
-    background: #22c55e;
-    transition: width 0.4s ease, height 0.4s ease, opacity 0.3s ease;
-    opacity: 0;
-    z-index: 2;
-  }
-  .island.uploading .progress { opacity: 1; }
-
-  /* 竖向时细条贴平边（左/右侧）竖直推进 */
-  .island.edge-left .progress {
-    left: 0; right: auto; bottom: auto; top: 0;
-    width: 2px;
-    height: var(--pct, 0%);
-  }
-  .island.edge-right .progress {
-    left: auto; right: 0; bottom: auto; top: 0;
-    width: 2px;
-    height: var(--pct, 0%);
-  }
-
-  /* ---- 状态圆点（旧版排布：大圆点 + 光晕） ---- */
-  .dot-wrap {
-    position: relative;
-    z-index: 1;
-    width: 13px; height: 13px;
-    flex-shrink: 0;
-    -webkit-app-region: no-drag;
-  }
-
-  .dot-core {
-    position: absolute;
-    inset: 3px;
-    border-radius: 50%;
-    transition: background 0.4s ease;
-  }
-
-  .dot-glow {
-    position: absolute;
-    inset: -2px;
-    border-radius: 50%;
-    opacity: 0.35;
-    transition: background 0.4s ease, opacity 0.4s ease;
-  }
-
-  .state-running .dot-core { background: #22c55e; }
-  .state-running .dot-glow { background: radial-gradient(circle, rgba(34,197,94,0.5) 0%, transparent 70%); }
-  .state-error .dot-core   { background: #ef4444; }
-  .state-error .dot-glow   { background: radial-gradient(circle, rgba(239,68,68,0.5) 0%, transparent 70%); }
-  .state-stopped .dot-core { background: #6b7280; }
-  .state-stopped .dot-glow { background: transparent; }
-
-  .state-running .dot-glow { animation: breathe 2.5s ease-in-out infinite; }
-  .state-running.uploading .dot-core { animation: pulse-dot 0.7s ease-in-out infinite; }
-  .state-error .dot-core { animation: blink-red 0.15s ease 3; }
-
-  @keyframes breathe {
-    0%, 100% { opacity: 0.25; transform: scale(0.9); }
-    50%      { opacity: 0.55; transform: scale(1.15); }
-  }
-
-  @keyframes pulse-dot {
-    0%, 100% { transform: scale(1); }
-    50%      { transform: scale(1.4); }
-  }
-
-  @keyframes blink-red {
-    0%, 100% { opacity: 1; }
-    50%      { opacity: 0.2; }
-  }
-
-  /* ---- 文字（旧版排布：上下两行） ---- */
-  .text-col {
-    display: flex;
-    flex-direction: column;
-    gap: 0px;
-    min-width: 0;
-    position: relative;
-    z-index: 1;
-    -webkit-app-region: no-drag;
-  }
-
+  /* 文字：横版单行 */
   .main-text {
-    font-size: 10px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.92);
-    letter-spacing: 0.2px;
-    line-height: 1.25;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size:11.5px; letter-spacing:.6px; color:#d6ffe4;
+    text-shadow:0 0 9px rgba(94,240,138,.8);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    flex:1; min-width:0;
   }
-
   .sub-text {
-    font-size: 8px;
-    color: rgba(255, 255, 255, 0.45);
-    line-height: 1.3;
-    display: none;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size:10.5px; letter-spacing:.4px; color:rgba(94,240,138,.8);
+    white-space:nowrap; flex-shrink:0;
   }
-  .island.expanded .sub-text { display: block; }
+  .state-error .main-text { color:#ffd4d4; text-shadow:0 0 9px rgba(255,107,107,.8); }
+  .state-error .sub-text { color:rgba(255,107,107,.85); }
+  .state-stopped .main-text { color:rgba(94,240,138,.75); text-shadow:none; }
+
+  /* 文字：竖版竖排。
+     writing-mode 下宽高语义互换，必须显式给 height，
+     用 flex:1 会把文字高度算成 0 → 看不见。 */
+  .island.edge-left .main-text, .island.edge-right .main-text {
+    writing-mode:vertical-rl; text-orientation:mixed;
+    letter-spacing:1.4px; flex:none;
+    height:calc(100% - 16px); width:auto; min-width:0;
+  }
+  .island.edge-left .sub-text, .island.edge-right .sub-text {
+    writing-mode:vertical-rl; letter-spacing:.6px;
+  }
 </style>
 </head>
 <body>
 
-<div id="island" class="island state-stopped">
+<div id="island" class="island state-stopped edge-top">
   <div id="progressFill" class="progress-fill"></div>
-  <div id="progress" class="progress"></div>
-  <div class="dot-wrap">
-    <div class="dot-core"></div>
-    <div class="dot-glow"></div>
-  </div>
-  <div class="text-col">
+  <div class="inner">
+    <div class="px"></div>
     <div id="mainText" class="main-text">就绪</div>
     <div id="subText" class="sub-text"></div>
   </div>
@@ -243,12 +133,12 @@
   const $main = document.getElementById('mainText');
   const $sub = document.getElementById('subText');
 
-  // 窗口尺寸：横 收起 170×26 / 展开 310×26；竖 收起 40×170 / 展开 40×310
+  // 窗口尺寸：横 收起 170×26 / 展开 310×26；竖 收起 30×170 / 展开 30×310
   const COLLAPSED = { w: 170, h: 26 };
   const EXPANDED = { w: 310, h: 26 };
   const VERTICAL = { w: 30, h: 170 };
   const VERTICAL_EXPANDED = { w: 30, h: 310 };
-  const MORPH_MS = 380; // CSS 形变时长 + 余量
+  const MORPH_MS = 380;
   let expanded = false;
   let currentEdge = 'top';
   let collapseTimer = null;
@@ -257,7 +147,6 @@
     return currentEdge === 'left' || currentEdge === 'right';
   }
 
-  // 按当前方向换算窗口尺寸（左右边缘用竖版尺寸）
   function dimsFor(base) {
     if (!isVerticalEdge()) return base;
     return base === EXPANDED ? VERTICAL_EXPANDED : VERTICAL;
@@ -267,7 +156,7 @@
     const now = new Date();
     const md = `${now.getMonth() + 1}.${now.getDate()}`;
     const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    return `${md} · ${hm}`;
+    return `${md} ${hm}`;
   }
 
   function setExpanded(on) {
@@ -276,11 +165,9 @@
     if (collapseTimer) { clearTimeout(collapseTimer); collapseTimer = null; }
 
     if (on) {
-      // 展开：窗口先立即变大，胶囊在窗口内平滑变宽
       window.api.floatResize(dimsFor(EXPANDED));
       requestAnimationFrame(() => $island.classList.add('expanded'));
     } else {
-      // 收起：胶囊先平滑缩小，动画结束后窗口再缩小
       $island.classList.remove('expanded');
       collapseTimer = setTimeout(() => {
         window.api.floatResize(dimsFor(COLLAPSED));
@@ -289,14 +176,22 @@
     }
   }
 
+  // 文件名瘦身：去掉日期用户名前缀和扩展名，悬浮窗太窄放不下全名
+  function slim(s) {
+    return String(s || '')
+      .replace(/^\d{4}-[^-]+-/, '')
+      .replace(/\.(mp4|mov|avi|mkv)$/i, '')
+      .replace(/^✓\s*完成:\s*/, '✓ ')
+      .replace(/^上传:\s*/, '');
+  }
+
   // 状态更新
   window.api.onFloatStatus(({ status, step }) => {
-    $island.classList.remove('state-running', 'state-error', 'state-stopped', 'uploading');
+    $island.classList.remove('state-running', 'state-error', 'state-stopped');
 
     if (status === 'running') {
       $island.classList.add('state-running');
       if (step === '上传中…') {
-        $island.classList.add('uploading');
         setExpanded(true);
       } else {
         $island.style.setProperty('--pct', '0%');
@@ -312,15 +207,26 @@
       setExpanded(false);
     }
 
-    $main.textContent = step || (status === 'running' ? '监控中…' : status === 'error' ? '出错' : '就绪');
+    $main.textContent = slim(step) || (status === 'running' ? '监控中' : status === 'error' ? '出错' : '就绪');
     $sub.textContent = status === 'running' ? updateTime() : '';
   });
 
-  // 上传进度
+  // 上传进度 —— 文件名和大小/百分比同一行
   window.api.onFloatProgress(({ pct, text }) => {
     const p = Math.min(Math.max(pct || 0, 0), 100);
     $island.style.setProperty('--pct', p + '%');
-    if (text) $main.textContent = text;
+    if (text) {
+      // text 形如「上传 68% · 91/134MB」，拆成 主文字 + 右侧小字
+      const mb = text.match(/([\d.]+\s*\/\s*[\d.]+\s*MB)/i);
+      const pc = text.match(/(\d+)\s*%/);
+      if (mb) {
+        $sub.textContent = mb[1].replace(/\s+/g, '');
+        $main.textContent = pc ? `上传 ${pc[1]}%` : '上传中';
+      } else {
+        $main.textContent = slim(text);
+        $sub.textContent = pc ? pc[1] + '%' : '';
+      }
+    }
   });
 
   // 吸附边缘变化 → 翻转形状 + 调整窗口方向
@@ -328,13 +234,13 @@
     currentEdge = edge || 'top';
     $island.classList.remove('edge-top', 'edge-bottom', 'edge-left', 'edge-right');
     $island.classList.add('edge-' + currentEdge);
-    // 切换方向时同步窗口尺寸（保持展开状态）
     window.api.floatResize(dimsFor(expanded ? EXPANDED : COLLAPSED));
   });
 
-  // 每分钟刷新时间
   setInterval(() => {
-    if ($island.classList.contains('state-running')) $sub.textContent = updateTime();
+    if ($island.classList.contains('state-running') && !expanded) {
+      $sub.textContent = updateTime();
+    }
   }, 60000);
 
   // ---- 手动拖拽 + 点击区分（系统拖拽事件在 Windows 上不可靠） ----
@@ -356,21 +262,16 @@
       dragging = true;
       $island.style.cursor = 'grabbing';
     }
-    if (dragging) {
-      window.api.floatDragMove({ sx: e.screenX, sy: e.screenY });
-    }
+    if (dragging) window.api.floatDragMove({ sx: e.screenX, sy: e.screenY });
   });
 
-  $island.addEventListener('pointerup', (e) => {
+  $island.addEventListener('pointerup', () => {
     const wasDrag = dragging;
     if (wasDrag) window.api.floatDragEnd();
     dragging = false;
     dragStartPos = null;
     $island.style.cursor = 'grab';
-    if (!wasDrag) {
-      // 纯点击 → 切换主窗口
-      window.api.floatClick();
-    }
+    if (!wasDrag) window.api.floatClick();
   });
 </script>
 </body>

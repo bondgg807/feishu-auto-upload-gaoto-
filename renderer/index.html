@@ -6,118 +6,219 @@
   <title>飞书视频自动上传</title>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<!-- 视觉档位由 app.js 从配置读出后写到 body 上：v-low / v-mid / v-max -->
+<body class="v-mid">
 
-  <!-- 激活弹窗 -->
+  <!-- ============ 激活弹窗（固定 MID 风格）============ -->
   <div id="activationModal" class="modal hidden">
-    <div class="modal-box">
-      <h2>激活程序</h2>
-      <p>请输入激活码（由管理员提供）：</p>
-      <input type="text" id="activationInput" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19" autofocus>
-      <div id="activationError" class="error-text hidden"></div>
-      <button id="activationBtn" class="btn btn-primary">激活</button>
-    </div>
-  </div>
-
-  <!-- 首次使用弹窗 -->
-  <div id="firstRunModal" class="modal hidden">
-    <div class="modal-box">
-      <h2>首次使用</h2>
-      <p>请输入你的名字（用于文件命名）：</p>
-      <input type="text" id="nameInput" placeholder="例如：zhangsan" maxlength="20" autofocus>
-      <div id="nameError" class="error-text hidden">名字不能为空</div>
-      <p>请粘贴飞书表格地址：</p>
-      <input type="text" id="urlInput" placeholder="从浏览器地址栏复制飞书表格链接" maxlength="500">
-      <div id="urlError" class="error-text hidden">地址不能为空</div>
-      <p>成品目录（上传视频存放的目录）：</p>
-      <div class="dir-row">
-        <input type="text" id="productDirInput" placeholder="选择成品目录" maxlength="200">
-        <button id="productDirBrowseBtn" class="btn btn-small">浏览</button>
-      </div>
-      <div id="productDirError" class="error-text hidden">成品目录不能为空</div>
-      <p>原始素材目录（可选，前贴/AI 素材存放的目录）：</p>
-      <div class="dir-row">
-        <input type="text" id="rawDirInput" placeholder="选择原始素材目录" maxlength="200">
-        <button id="rawDirBrowseBtn" class="btn btn-small">浏览</button>
-      </div>
-      <div id="rawDirError" class="error-text hidden">原始素材目录不能为空</div>
-      <button id="nameConfirmBtn" class="btn btn-primary">确认</button>
-    </div>
-  </div>
-
-  <!-- 设置弹窗 -->
-  <div id="settingsModal" class="modal hidden">
-    <div class="modal-box">
-      <h2>设置</h2>
-      <p>名字（影响文件命名）：</p>
-      <input type="text" id="settingsNameInput" placeholder="例如：zhangsan" maxlength="20">
-      <div id="settingsNameError" class="error-text hidden">名字不能为空</div>
-      <p>飞书表格地址：</p>
-      <input type="text" id="settingsUrlInput" placeholder="从浏览器地址栏复制" maxlength="500">
-      <div id="settingsUrlError" class="error-text hidden">地址不能为空</div>
-      <p>成品目录：</p>
-      <div class="dir-row">
-        <input type="text" id="settingsProductDirInput" placeholder="选择成品目录" maxlength="200">
-        <button id="settingsProductDirBrowseBtn" class="btn btn-small">浏览</button>
-      </div>
-      <p>原始素材目录（可选）：</p>
-      <div class="dir-row">
-        <input type="text" id="settingsRawDirInput" placeholder="选择原始素材目录" maxlength="200">
-        <button id="settingsRawDirBrowseBtn" class="btn btn-small">浏览</button>
-      </div>
-      <p>
-        <input type="checkbox" id="settingsClearRows">
-        <span>每天启动时自动清除表格往期行</span>
-      </p>
-      <div class="modal-buttons">
-        <button id="settingsCancelBtn" class="btn">取消</button>
-        <button id="settingsSaveBtn" class="btn btn-primary">保存</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 主界面 -->
-  <div id="app">
-    <!-- 头部 -->
-    <div class="header">
-      <div class="header-row">
-        <h1>飞书视频自动上传</h1>
-        <div id="statusBar" class="status-bar state-stopped">
-          <div class="status-dot-wrap">
-            <div class="status-dot-core"></div>
-            <div class="status-dot-glow"></div>
-          </div>
-          <span id="statusText" class="status-text">已停止</span>
+    <div class="dlgwrap">
+      <div class="dlg">
+        <div class="dh">
+          <span class="pr">&gt;_</span>
+          <h2>ACTIVATION REQUIRED</h2>
+          <span class="esc">需要激活</span>
         </div>
-        <span id="statusSub" class="status-sub"></span>
-        <span id="headerDate" class="header-date"></span>
+        <div class="dbody">
+          <div class="hint">请输入激活码（由管理员提供）。<br>激活后本机长期有效，无需重复输入。</div>
+          <div class="fld">
+            <span class="lb">激活码</span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="activationInput" class="keyin"
+                     placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19" autofocus>
+            </div>
+            <div id="activationError" class="err hidden"></div>
+          </div>
+        </div>
+        <div class="dfoot">
+          <button id="activationBtn" class="db main">ACTIVATE</button>
+        </div>
       </div>
     </div>
+  </div>
 
-    <!-- 更新提示条 -->
-    <div id="updateBar" class="update-bar hidden">
-      <span class="update-bar-icon">&#9889;</span>
-      <span id="updateBarText">发现新版本</span>
-      <button id="updateRestartBtn" class="btn btn-update-restart">立即重启</button>
-    </div>
+  <!-- ============ 首次使用（固定 MID 风格）============ -->
+  <div id="firstRunModal" class="modal hidden">
+    <div class="dlgwrap">
+      <div class="dlg">
+        <div class="dh">
+          <span class="pr">&gt;_</span>
+          <h2>FIRST RUN · SETUP</h2>
+          <span class="esc">首次配置</span>
+        </div>
+        <div class="dbody">
+          <div class="hint">首次使用需要配置以下内容，保存后即可开始监控。<br>配置随时可在 CONFIG 里修改。</div>
 
-    <!-- 按钮区 -->
-    <div class="controls">
-      <button id="toggleBtn" class="btn btn-start">启动</button>
-      <span id="settingsLink" class="settings-link">&#9881;</span>
-    </div>
+          <div class="fld">
+            <span class="lb">你的名字 <em>（用于文件命名）</em></span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="nameInput" placeholder="例如 zhangsan" maxlength="20">
+            </div>
+            <div id="nameError" class="err hidden">▲ 名字不能为空</div>
+          </div>
 
-    <!-- 日志区（可点击展开/收起） -->
-    <div class="log-container" id="logContainer">
-      <div class="log-header">上传日志</div>
-      <div id="logList" class="log-list">
-        <div class="log-empty">点击「启动」开始监控</div>
+          <div class="fld">
+            <span class="lb">飞书表格地址</span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="urlInput" placeholder="从浏览器地址栏复制飞书表格链接" maxlength="500">
+            </div>
+            <div id="urlError" class="err hidden">▲ 地址不能为空</div>
+          </div>
+
+          <div class="fld">
+            <span class="lb">成品目录 <em>（上传视频存放）</em></span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="productDirInput" placeholder="例如 D:\成品" maxlength="200">
+              <button id="productDirBrowseBtn" class="brw">BROWSE</button>
+            </div>
+            <div id="productDirError" class="err hidden">▲ 成品目录不能为空</div>
+          </div>
+
+          <div class="fld">
+            <span class="lb">原始素材目录 <em>（可选）</em></span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="rawDirInput" placeholder="例如 D:\原始素材" maxlength="200">
+              <button id="rawDirBrowseBtn" class="brw">BROWSE</button>
+            </div>
+            <div id="rawDirError" class="err hidden">▲ 原始素材目录不能为空</div>
+          </div>
+        </div>
+        <div class="dfoot">
+          <button id="nameConfirmBtn" class="db main">CONFIRM</button>
+        </div>
       </div>
     </div>
+  </div>
 
-    <!-- 飞书表格（由主进程 WebContentsView 嵌入） -->
-    <div id="tableMount" class="table-container"></div>
+  <!-- ============ 设置（固定 MID 风格）============ -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="dlgwrap">
+      <div class="dlg">
+        <div class="dh">
+          <span class="pr">&gt;_</span>
+          <h2>SETTINGS</h2>
+          <span class="esc">ESC 关闭</span>
+        </div>
+        <div class="dbody">
+          <div class="fld">
+            <span class="lb">名字 <em>（影响文件命名）</em></span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="settingsNameInput" placeholder="例如 zhangsan" maxlength="20">
+            </div>
+            <div id="settingsNameError" class="err hidden">▲ 名字不能为空</div>
+          </div>
 
+          <div class="fld">
+            <span class="lb">飞书表格地址</span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="settingsUrlInput" placeholder="从浏览器地址栏复制" maxlength="500">
+            </div>
+            <div id="settingsUrlError" class="err hidden">▲ 地址不能为空</div>
+          </div>
+
+          <div class="fld">
+            <span class="lb">成品目录</span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="settingsProductDirInput" placeholder="例如 D:\成品" maxlength="200">
+              <button id="settingsProductDirBrowseBtn" class="brw">BROWSE</button>
+            </div>
+          </div>
+
+          <div class="fld">
+            <span class="lb">原始素材目录 <em>（可选）</em></span>
+            <div class="iline">
+              <span class="cp">&gt;</span>
+              <input type="text" id="settingsRawDirInput" placeholder="例如 D:\原始素材" maxlength="200">
+              <button id="settingsRawDirBrowseBtn" class="brw">BROWSE</button>
+            </div>
+          </div>
+
+          <label class="chk">
+            <input type="checkbox" id="settingsClearRows">
+            <span class="box"></span>
+            <span>每天启动时自动清除表格往期行</span>
+          </label>
+          <label class="chk">
+            <input type="checkbox" id="settingsRain">
+            <span class="box"></span>
+            <span>MAX 档启用背景数字雨（关闭可省 CPU）</span>
+          </label>
+        </div>
+        <div class="dfoot">
+          <button id="settingsCancelBtn" class="db ghost">CANCEL</button>
+          <button id="settingsSaveBtn" class="db main">SAVE</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 主界面 ============ -->
+  <div id="app" class="term">
+    <canvas id="rain" class="rain"></canvas>
+
+    <div class="glass">
+      <!-- 头部 -->
+      <div class="hd">
+        <span class="pr">&gt;_</span>
+        <h1 id="appTitle">feishu-auto-upload</h1>
+        <span id="appVer" class="ver"></span>
+        <button id="settingsLink" class="b2"><span class="ic">⚙</span>CONFIG</button>
+        <span id="statusBar" class="tag state-stopped">
+          <span class="px"></span>
+          <span id="statusText">STOPPED</span>
+        </span>
+      </div>
+
+      <!-- 更新提示条 -->
+      <div id="updateBar" class="update-bar hidden">
+        <span class="px"></span>
+        <span id="updateBarText">发现新版本</span>
+        <button id="updateRestartBtn" class="db main sm">RESTART</button>
+      </div>
+
+      <!-- 信息行 -->
+      <div class="meta">
+        <span><span class="k">files </span><b id="mFiles">0</b></span>
+        <span><span class="k">row   </span><b id="mRow">—</b></span>
+        <span><span class="k">date  </span><b id="mDate">—</b></span>
+        <span><span class="k">now   </span><b id="mNow">—</b></span>
+      </div>
+
+      <!-- 控制行 -->
+      <div class="ctl">
+        <button id="toggleBtn" class="b1"><span class="ic">▶</span>START</button>
+        <span class="spring"></span>
+        <button id="sheetToggle" class="tgl"><span class="ic">▾</span>SHEET</button>
+        <span class="spring"></span>
+        <span class="vis">
+          <span class="vlbl">VISUAL</span>
+          <span id="visSlider" class="slider" data-pos="1">
+            <span class="knob"></span>
+            <span class="seg" data-lv="0">LOW</span>
+            <span class="seg on" data-lv="1">MID</span>
+            <span class="seg" data-lv="2">MAX</span>
+          </span>
+        </span>
+      </div>
+
+      <!-- 日志表头 -->
+      <div class="lt">
+        <span>TIME</span><span>LV</span><span>MESSAGE</span><span>CELL</span>
+      </div>
+      <div id="logList" class="ll small">
+        <div class="log-empty">点击 START 开始监控</div>
+      </div>
+
+      <!-- 飞书表格（主进程 WebContentsView 嵌入） -->
+      <div id="tableMount" class="tz open"></div>
+    </div>
   </div>
 
   <script src="app.js"></script>

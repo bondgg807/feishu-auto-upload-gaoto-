@@ -11,7 +11,7 @@ const {
   isVideoFile, isUuidTempFile, saveState,
 } = require('./core');
 const { ensureBrowser, healthCheck } = require('./browser');
-const { uploadOneFile, clearTableRows } = require('./upload');
+const { uploadOneFile, deleteRowRange, classifyFile, currentCellOf } = require('./upload');
 
 // ============================================================
 // 文件重命名
@@ -107,6 +107,7 @@ function findVideoFiles(dir) {
 async function monitorLoop() {
   const core = require('./core');
   let currentDate = getTodayMD();
+  let lastHealthCheck = Date.now();
 
   while (!core.stopRequested) {
     try {
@@ -114,13 +115,13 @@ async function monitorLoop() {
 
       if (today !== currentDate) {
         sendLog('info', `日期变更: ${currentDate} → ${today}`);
-        const prevNextRow = core.state.nextRow;
+        const prevUsedRows = core.state.usedRows || 1;
 
         const todayDir = getTodayDir();
         if (!fs.existsSync(todayDir)) {
           try {
             fs.mkdirSync(todayDir, { recursive: true });
-            sendLog('info', `已创建当天文件夹: 成品/${today}`);
+            sendLog('info', `已创建当天文件夹: 成品\\${today}`);
           } catch (e) {
             sendLog('error', `创建文件夹失败: ${e.message}`);
           }
@@ -128,11 +129,11 @@ async function monitorLoop() {
         if (core.config && core.config.rawDir) {
           const rawDir = path.join(core.config.rawDir, today);
           if (fs.existsSync(rawDir)) {
-            sendLog('info', `当天文件夹已存在: 原始素材/${today}`);
+            sendLog('info', `当天文件夹已存在: 原始素材\\${today}`);
           } else {
             try {
               fs.mkdirSync(rawDir, { recursive: true });
-              sendLog('info', `已创建当天文件夹: 原始素材/${today}`);
+              sendLog('info', `已创建当天文件夹: 原始素材\\${today}`);
             } catch (e) {
               sendLog('error', `创建文件夹失败: ${e.message}`);
             }
@@ -140,18 +141,20 @@ async function monitorLoop() {
         }
         createDailyFolders();
 
-        if (core.config && core.config.clearPreviousRows && prevNextRow > 2) {
+        // 跨天：把昨天用过的行整行删掉（不是只清内容），表格回到只剩表头
+        if (core.config && core.config.clearPreviousRows && prevUsedRows > 1) {
           try {
-            await clearTableRows(2, prevNextRow - 1);
+            const page = core.playwrightCtx.page;
+            if (page) await deleteRowRange(page, 2, prevUsedRows);
+            else sendLog('warn', '浏览器未就绪，跳过往期行清理');
           } catch (e) {
             sendLog('warn', `清除往期行失败: ${e.message}`);
           }
         }
 
         currentDate = today;
-        core.state.keywords = {};
-        core.state.keywordOrder = [];
-        core.state.nextRow = 2;
+        core.state.layout = null;
+        core.state.usedRows = 1;
         core.state.processedFiles = {};
         core.state.lastDate = today;
         saveState(core.state);
@@ -183,16 +186,18 @@ async function monitorLoop() {
                 if (lastSeen && mtime > lastSeen) {
                   sendLog('found', `文件更新: ${path.basename(actualPath)}`);
                   if (core.stopRequested) break;
-                  const prevCell = core.state.processedFiles[normPath].cell;
+                  // 按结构现算目标格，不用存档里的地址 —— 插行会让行号下移，
+                  // 存下来的绝对地址会过期，拿它重传就会传错格子
+                  const cls = classifyFile(actualPath);
+                  const liveCell = cls ? currentCellOf(core.state, cls) : null;
+                  const prevCell = liveCell || core.state.processedFiles[normPath].cell;
                   const result = await uploadOneFile(actualPath, prevCell);
                   if (result.success) {
                     core.state.processedFiles[normPath] = {
-                      keyword: result.cls.keyword, variant: result.cls.variant,
-                      platform: result.cls.platform, cell: result.cell,
-                      uploadedAt: new Date().toISOString(),
+                      block: result.cls.block, theme: result.cls.theme,
+                      variant: result.cls.variant, platform: result.cls.platform,
+                      cell: result.cell, uploadedAt: new Date().toISOString(),
                     };
-                    const kw = core.state.keywords[result.cls.keyword];
-                    if (kw) kw.variants[result.cls.variant][result.cls.col] = normPath;
                     saveState(core.state);
                   }
                 }
@@ -209,15 +214,17 @@ async function monitorLoop() {
 
           const result = await uploadOneFile(actualPath);
           if (result.success) {
-            const kw = core.state.keywords[result.cls.keyword];
-            if (kw) kw.variants[result.cls.variant][result.cls.col] = normPath;
             core.state.processedFiles[normPath] = {
-              keyword: result.cls.keyword,
+              block: result.cls.block,
+              theme: result.cls.theme,
               variant: result.cls.variant,
               platform: result.cls.platform,
               cell: result.cell,
               uploadedAt: new Date().toISOString(),
             };
+            // 记录表格已用到第几行，供跨天删行用
+            const rowNum = parseInt(String(result.cell).replace(/^[A-Z]+/, ''), 10);
+            if (rowNum && rowNum > (core.state.usedRows || 1)) core.state.usedRows = rowNum;
             saveState(core.state);
           } else {
             core.state.processedFiles[normPath] = {
@@ -241,7 +248,9 @@ async function monitorLoop() {
       await sleep(1000);
     }
 
-    if (core.monitoring && !core.stopRequested) {
+    // 探活不必每轮（3秒）都做 —— 间隔 30 秒足够，也避免页面忙时反复重试拖慢主循环
+    if (core.monitoring && !core.stopRequested && Date.now() - lastHealthCheck >= 30000) {
+      lastHealthCheck = Date.now();
       await healthCheck();
     }
   }

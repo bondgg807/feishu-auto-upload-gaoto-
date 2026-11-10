@@ -10,117 +10,523 @@ const { ensureBrowser, dismissOverwriteDialog } = require('./browser');
 
 // ============================================================
 // 文件名解析
+//
+// 四类视频：
+//   普通    xxx-IP/视频号【A】xxx-主题-xxx
+//   修改    含「修改/迭代/修复」
+//   无平台  名字里没有 IP 也没有视频号
+//   混剪    名字里含「混剪」，版本是结尾的「混剪N」
+//
+// 列判定：以 IP 开头 → D 列（哪怕后面还有「视频号」，如 IP春春49视频号）；
+//         含「视频号」→ E 列；都没有 → D 列。
+// 分组键用「账号+主题」，避免不同账号用了同一主题名时被挤到同一行。
 // ============================================================
+
+// 块顺序（决定表格里从上到下的排列）
+const BLOCK_ORDER = ['普通', '无平台', '修改', '混剪'];
+
+// 去掉「修改/迭代/修复/混剪」这类标记（可能写成（修改）、【修改】或裸写）。
+// 必须先去掉再判 IP 前缀和提账号，否则「（修改）IP春春」会被当成一个新账号，
+// 导致同一视频的 IP 版和视频号版分到两行、并排不上。
+function stripMarkers(s) {
+  return s
+    .replace(/[（(【\[]\s*(修改|迭代|修复|混剪)\s*[）)】\]]/g, '')
+    .replace(/(修改|迭代|修复)/g, '')
+    .replace(/^[-\s]+|[-\s]+$/g, '');
+}
+
+// 账号名：第一个【之前的部分，去掉标记、IP 前缀、视频号字样、首尾的 - 和空格
+function extractAccount(clean) {
+  let s = stripMarkers(clean.split('【')[0]);
+  s = s.replace(/^IP/i, '');
+  s = s.replace(/视频号/g, '');
+  return s.replace(/^[-\s]+|[-\s]+$/g, '');
+}
+
 function classifyFile(filePath) {
   const baseName = path.basename(filePath, path.extname(filePath));
   const clean = baseName.replace(/^\d{4}-[^-]+-/, '');
 
+  // 列 / 平台：IP 开头优先。判定前先去掉标记，否则「（修改）IP春春」判不出 IP
+  const forPlatform = stripMarkers(clean);
   let platform, col;
-  const lower = clean.toLowerCase();
-  if (lower.includes('视频号')) {
-    platform = '视频号';
-    col = 'E';
-  } else if (lower.includes('ip')) {
+  if (/^IP/i.test(forPlatform)) {
     platform = 'IP';
     col = 'D';
+  } else if (/视频号/.test(forPlatform)) {
+    platform = '视频号';
+    col = 'E';
   } else {
-    // 无平台标识时默认放 D 列
-    platform = '未标记';
+    platform = '无平台';
     col = 'D';
   }
 
-  const variantMatch = clean.match(/【([A-C])】/);
-  if (!variantMatch) {
-    sendLog('warn', `  无法提取变体: ${baseName}`);
+  const account = extractAccount(clean);
+  const isMix = /混剪/.test(clean);
+  const isModification = /修改|迭代|修复/.test(clean);
+
+  let block, theme, variant;
+
+  if (isMix) {
+    // 混剪：按账号分组，版本取结尾的「混剪N」的 N
+    block = '混剪';
+    theme = account;
+    const m = clean.match(/混剪\s*(\d+)\s*$/);
+    variant = m ? m[1] : '';
+  } else {
+    block = isModification ? '修改' : (platform === '无平台' ? '无平台' : '普通');
+    // 版本：单个大写字母 A-Z，可以没有
+    const vm = clean.match(/【([A-Z])】/);
+    variant = vm ? vm[1] : '';
+    // 主题：最后一个】之后的第一段；取不到就退回账号名
+    const parts = clean.split('】');
+    const last = parts[parts.length - 1];
+    theme = (last.split('-').filter(s => s.trim()).shift() || '').trim() || account;
+  }
+
+  if (!theme) {
+    sendLog('warn', `  无法提取主题: ${baseName}`);
     return null;
   }
-  const variant = variantMatch[1];
 
-  const parts = clean.split('】');
-  const lastPart = parts[parts.length - 1];
-  const keyword = lastPart.split('-').filter(s => s.trim()).shift() || '';
-  if (!keyword) {
-    sendLog('warn', `  无法提取关键词: ${baseName}`);
-    return null;
-  }
+  // 分组键：账号+主题
+  const groupKey = account ? `${account}|${theme}` : theme;
 
-  const isModification = /修改|迭代|修复/.test(baseName);
-  return { keyword, variant, platform, col, baseName: clean, isModification };
+  return {
+    block, account, theme, groupKey, variant,
+    platform, col, baseName: clean, isModification, isMix,
+  };
 }
 
 // ============================================================
-// 行分配
+// 版式与行号计算
+//
+// 状态只记「结构」，不记行号 —— 行号每次按结构从上往下算出来。
+// 这样插行之后不需要去改一堆已存的行号记录（那是最容易出错的地方）。
+//
+// 结构形状：
+//   layout = {
+//     '普通':   { order: ['春春|原谅', ...], groups: { '春春|原谅': { order:['A','B'], variants:{ A:{D:'文件',E:null}, ... } } } },
+//     '无平台': {...}, '修改': {...}, '混剪': {...}
+//   }
 // ============================================================
-const VARIANT_OFFSET = { A: 0, B: 1, C: 2 };
 
-function allocateCell(stateObj, classification) {
-  const { keyword, variant, col, isModification } = classification;
+function emptyLayout() {
+  const l = {};
+  for (const b of BLOCK_ORDER) l[b] = { order: [], groups: {} };
+  return l;
+}
 
-  if (isModification) {
-    const row = stateObj.nextRow;
-    stateObj.nextRow += 1;
-    sendLog('info', `  修改/迭代 "${keyword}" → 行 ${row} (独立行)`);
-    return `${col}${row}`;
+// 版本排序：无版本排最前，然后数字按大小（混剪1<混剪2<混剪10），再字母 A→Z
+function compareVariant(a, b) {
+  if (a === b) return 0;
+  if (a === '') return -1;
+  if (b === '') return 1;
+  const na = /^\d+$/.test(a), nb = /^\d+$/.test(b);
+  if (na && nb) return Number(a) - Number(b);
+  if (na) return -1;
+  if (nb) return 1;
+  return a < b ? -1 : 1;
+}
+
+// 按结构算出每个 (块,分组,版本) 占第几行。返回 { rows: Map, lastRow, blankRows: [] }
+// 规则：从第 2 行起（第 1 行是表头）；块按 BLOCK_ORDER；非空块之间空一行；
+//       块内分组按加入顺序；分组内版本按 compareVariant 排。
+function computeRows(layout) {
+  const rows = new Map();   // key: `块|分组键|版本` → 行号
+  const blankRows = [];
+  let row = 2;
+  let firstBlock = true;
+
+  for (const block of BLOCK_ORDER) {
+    const blk = layout[block];
+    if (!blk || !blk.order.length) continue;
+
+    if (!firstBlock) { blankRows.push(row); row++; }
+    firstBlock = false;
+
+    for (const gk of blk.order) {
+      const g = blk.groups[gk];
+      if (!g) continue;
+      const variants = g.order.slice().sort(compareVariant);
+      for (const v of variants) {
+        rows.set(`${block}|${gk}|${v}`, row);
+        row++;
+      }
+    }
   }
 
-  const existingKw = stateObj.keywords[keyword];
+  return { rows, lastRow: row - 1, blankRows };
+}
 
-  if (existingKw && existingKw.variants[variant][col] !== null) {
-    sendLog('info', `  关键词 "${keyword}" ${variant}${col} 已占用，分配新行`);
-    const row = stateObj.nextRow;
-    stateObj.nextRow += 3;
-    stateObj.keywords[keyword] = {
-      startRow: row,
-      variants: {
-        A: { D: null, E: null },
-        B: { D: null, E: null },
-        C: { D: null, E: null },
-      },
+// 把分类结果登记进结构。返回 { isNewRow, key }
+// isNewRow=true 表示这是一个全新的 (分组,版本) 组合，表格里需要多一行
+function registerInLayout(layout, cls) {
+  const { block, groupKey, variant } = cls;
+  if (!layout[block]) layout[block] = { order: [], groups: {} };
+  const blk = layout[block];
+
+  if (!blk.groups[groupKey]) {
+    blk.groups[groupKey] = { order: [], variants: {} };
+    blk.order.push(groupKey);
+  }
+  const g = blk.groups[groupKey];
+
+  let isNewRow = false;
+  if (!g.variants[variant]) {
+    g.variants[variant] = { D: null, E: null };
+    g.order.push(variant);
+    isNewRow = true;
+  }
+
+  return { isNewRow, key: `${block}|${groupKey}|${variant}` };
+}
+
+// ============================================================
+// 名称框定位 + 带校验的单元格导航
+//
+// 背景：'input.ud__native-input' 是飞书 UD 组件库的通用类，页面上同时存在
+// 字号框、查找框、下拉搜索框等多个同类元素。旧代码用 querySelector 取第一个，
+// 飞书改版后第一个变成了工具栏字号框，于是单元格地址被写进字号框，
+// 选区从不移动，文件全部落在用户当前手选的格子上。
+//
+// 现在改为按特征筛选：名称框永远显示当前单元格地址，用「值匹配地址格式」
+// 来认它，与类名无关。导航后必须回读校验 —— 名称框会静默拒绝越界地址
+// （保持原值不变，不报错），只有回读才能发现。
+// ============================================================
+
+// 返回名称框在 document.querySelectorAll('input') 中的下标，找不到返回 null
+async function locateNameBoxIndex(page) {
+  return await page.evaluate(({ reSrc, formulaBarSel }) => {
+    const re = new RegExp(reSrc);
+    const inputs = Array.from(document.querySelectorAll('input'));
+    const visible = (el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
     };
-    const newRow = row + VARIANT_OFFSET[variant];
-    return `${col}${newRow}`;
+
+    // 策略1：可见、非只读、值本身就是单元格地址
+    for (let i = 0; i < inputs.length; i++) {
+      const el = inputs[i];
+      if (!visible(el) || el.readOnly) continue;
+      if (re.test((el.value || '').trim())) return i;
+    }
+
+    // 策略2：可见、非只读、位于编辑栏左侧且与之垂直重叠
+    const fb = document.querySelector(formulaBarSel);
+    if (fb) {
+      const fr = fb.getBoundingClientRect();
+      for (let i = 0; i < inputs.length; i++) {
+        const el = inputs[i];
+        if (!visible(el) || el.readOnly) continue;
+        const r = el.getBoundingClientRect();
+        if (r.top < fr.bottom && r.bottom > fr.top && r.right <= fr.left + 8) return i;
+      }
+    }
+
+    return null;
+  }, { reSrc: CONFIG.cellAddrPattern, formulaBarSel: CONFIG.selectors.formulaBar });
+}
+
+async function findNameBox(page) {
+  const idx = await locateNameBoxIndex(page);
+  if (idx === null) return null;
+  const handles = await page.$$('input');
+  return handles[idx] || null;
+}
+
+// 读当前选区地址
+async function readCurrentCell(page) {
+  const nb = await findNameBox(page);
+  if (!nb) return null;
+  try { return (await nb.inputValue()).trim(); } catch (_) { return null; }
+}
+
+// 用合成事件把地址写进名称框。
+// 必须用合成事件而非 Playwright 的真实点击：程序常驻托盘，窗口隐藏时
+// 真实点击会因元素不可见而超时失败，合成事件不受可见性影响。
+// 原先的 bug 根源是选错了元素（选到工具栏字号框），不是合成事件不管用。
+async function dispatchCellNav(page, idx, cell) {
+  return await page.evaluate(({ i, cellAddr }) => {
+    const el = document.querySelectorAll('input')[i];
+    if (!el) return false;
+
+    // 必须先聚焦名称框。地址输入回车后，飞书会把焦点交还给表格网格；
+    // 若不重新聚焦就派发回车，这个回车会被网格收走 —— 在表格里按回车
+    // 等于「选区下移一行」，于是选区会一路往下漂（D4→D5→D9…）。
+    try { el.focus(); } catch (_) {}
+    if (document.activeElement !== el) return 'no_focus';
+
+    const ns = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    ns.call(el, cellAddr);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+    return true;
+  }, { i: idx, cellAddr: cell });
+}
+
+// 导航到指定单元格，成功返回 true。失败不抛错，由调用方决定如何处理。
+async function navigateToCell(page, cell) {
+  const hit = (got) => got === cell || (got && got.startsWith(cell + ':'));
+
+  // 已经在目标格上就不用动 —— 省掉一次派发，也避免多余回车扰动选区
+  if (hit(await readCurrentCell(page))) return true;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const idx = await locateNameBoxIndex(page);
+    if (idx === null) {
+      sendLog('error', `  未能定位名称框，无法导航到 ${cell}`);
+      return false;
+    }
+
+    let r;
+    try {
+      r = await dispatchCellNav(page, idx, cell);
+    } catch (e) {
+      sendLog('warn', `  导航输入异常: ${e.message}`);
+      continue;
+    }
+
+    // 聚焦失败时不能继续派发回车：焦点在网格上，回车会把选区往下顶
+    if (r === 'no_focus') {
+      sendLog('warn', `  名称框聚焦失败，改用真实输入`);
+      break;
+    }
+    if (r !== true) continue;
+
+    await sleep(450);
+    if (hit(await readCurrentCell(page))) return true;
+
+    if (attempt === 0) sendLog('warn', `  导航校验未通过 (目标 ${cell})，重试...`);
   }
 
-  if (!existingKw) {
-    stateObj.keywords[keyword] = {
-      startRow: stateObj.nextRow,
-      variants: {
-        A: { D: null, E: null },
-        B: { D: null, E: null },
-        C: { D: null, E: null },
-      },
-    };
-    stateObj.keywordOrder.push(keyword);
-    sendLog('info', `  新关键词 "${keyword}" → 行 ${stateObj.nextRow}-${stateObj.nextRow + 2}`);
-    stateObj.nextRow += 3;
+  // 兜底：万一飞书哪天改成受控组件、合成事件失效，用真实输入再试一次。
+  // 加短超时，避免窗口隐藏时长时间卡住。
+  try {
+    const nb = await findNameBox(page);
+    if (nb) {
+      await nb.click({ clickCount: 3, timeout: 3000 });
+      await nb.fill(cell, { timeout: 3000 });
+      await page.keyboard.press('Enter');
+      await sleep(450);
+      if (hit(await readCurrentCell(page))) return true;
+    }
+  } catch (_) { /* 窗口隐藏时必然超时，属预期 */ }
+
+  const got = await readCurrentCell(page);
+  sendLog('error', `  导航到 ${cell} 失败，当前选区仍为 ${got || '未知'}`);
+  return false;
+}
+
+// 读当前选中单元格的内容（从编辑栏取）
+async function readCellContent(page) {
+  return await page.evaluate((sel) => {
+    const fb = document.querySelector(sel);
+    return fb ? (fb.textContent || '').trim() : null;
+  }, CONFIG.selectors.formulaBar);
+}
+
+// 读指定单元格内容（导航+读取，失败返回 null）
+async function readCellAt(page, cell) {
+  if (!await navigateToCell(page, cell)) return null;
+  return await readCellContent(page);
+}
+
+// ============================================================
+// 插行 / 删行
+//
+// 飞书快捷键（已实测在窗口隐藏时也有效）：
+//   选中整行    Shift + Space
+//   向上插 1 行  Windows: Ctrl+Alt+=   Mac: Cmd+Option+=
+//   删除行      Windows: Ctrl+Alt+-   Mac: Cmd+Option+-
+//
+// 要紧的坑一：插入/删除「行」和「列」是同一组快捷键，作用于哪个取决于
+// 当前选中的是整行还是整列。所以**必须先 Shift+Space 选中整行**，
+// 否则可能误插/误删一整列。
+//
+// 要紧的坑二：修饰键跨平台不一样，而且飞书在 Mac 上用哪组我们无法先验确定。
+// 好在插行本来就有探针校验 —— 于是改成「试出来」：依次试候选组合，
+// 哪组校验通过就记住，后续直接用。比写死一个没验证过的组合可靠。
+// ============================================================
+
+// 候选修饰键组合，按平台排序（最可能的放前面）
+function comboCandidates() {
+  return process.platform === 'darwin'
+    ? [['Meta', 'Alt'], ['Control', 'Alt'], ['Meta', 'Shift']]
+    : [['Control', 'Alt']];
+}
+
+// 试出来并记住的那一组。null = 还没试过
+let workingCombo = null;
+
+// 选中整行。成功返回 true。
+async function selectWholeRow(page, row) {
+  if (!await navigateToCell(page, `A${row}`)) {
+    sendLog('error', `  选中第 ${row} 行失败：无法导航到 A${row}`);
+    return false;
+  }
+  try {
+    await page.keyboard.press('Shift+Space', { timeout: 5000 });
+  } catch (e) {
+    sendLog('error', `  选中第 ${row} 行失败: ${e.message}`);
+    return false;
+  }
+  await sleep(350);
+  return true;
+}
+
+// 按下指定修饰键 + 主键。mods 形如 ['Meta','Alt']
+async function pressCombo(page, key, mods) {
+  const keys = mods || workingCombo || comboCandidates()[0];
+  for (const m of keys) await page.keyboard.down(m);
+  try {
+    await page.keyboard.press(key, { timeout: 5000 });
+  } finally {
+    for (const m of [...keys].reverse()) {
+      try { await page.keyboard.up(m); } catch (_) {}
+    }
+  }
+}
+
+// 在第 row 行之前插入一个空行（原第 row 行及以下全部下移）。
+// 用「插入前后对比一个探针单元格」来确认真的插成功了。
+async function insertRowAbove(page, row, probeCol = 'D') {
+  // 探针：取当前第 row 行该列的内容，插行后它应该出现在 row+1
+  const before = await readCellAt(page, `${probeCol}${row}`);
+  if (before === null) {
+    sendLog('error', `  插行失败：读不到探针 ${probeCol}${row}`);
+    return false;
   }
 
-  const kw = stateObj.keywords[keyword];
-  const row = kw.startRow + VARIANT_OFFSET[variant];
-  return `${col}${row}`;
+  // 已经试出可用组合就只用它；否则逐个试，成功即记住
+  const candidates = workingCombo ? [workingCombo] : comboCandidates();
+
+  for (let i = 0; i < candidates.length; i++) {
+    const mods = candidates[i];
+
+    if (!await selectWholeRow(page, row)) return false;
+
+    try {
+      await pressCombo(page, 'Equal', mods);
+    } catch (e) {
+      sendLog('error', `  插行按键失败: ${e.message}`);
+      return false;
+    }
+    await sleep(900);
+
+    const nowHere = await readCellAt(page, `${probeCol}${row}`);
+    const nowBelow = await readCellAt(page, `${probeCol}${row + 1}`);
+
+    // 插成功的判据：原位置变空，原内容出现在下一行
+    const ok = (nowHere === null || nowHere === '') && nowBelow === before;
+    if (ok) {
+      if (!workingCombo) {
+        workingCombo = mods;
+        sendLog('info', `  插行快捷键: ${mods.join('+')}+=`);
+      }
+      sendLog('info', `  已在第 ${row} 行插入空行`);
+      return true;
+    }
+
+    // 还有候选就换一组再试，否则报错
+    if (i < candidates.length - 1) {
+      sendLog('warn', `  ${mods.join('+')}+= 无效，换一组试`);
+      continue;
+    }
+    sendLog('error', `  插行校验失败 (第${row}行): 插前="${before}" 插后本行="${nowHere}" 下行="${nowBelow}"`);
+    return false;
+  }
+
+  return false;
+}
+
+// 删除第 row 行（整行）。
+//
+// 必须校验：删行和删列是同一组快捷键，修饰键用错有可能删掉一整列。
+// 判据是「下一行的内容上移到了本行」。跨天清理会在还没试出组合时就调用，
+// 所以这里也带候选轮试 —— 不能假定 workingCombo 已经有值。
+async function deleteRow(page, row) {
+  // 判据用「被删行自己的内容消失」，不用「下一行内容上移」——
+  // 从下往上删时第一个删的是最后一行，它下面本来就是空的，
+  // 空对空会假通过：按键没生效也判成功，还会记住一个错的组合。
+  let probeCol = 'D';
+  let own = await readCellAt(page, `D${row}`);
+  if (own === null) return false;
+  if (own === '') {
+    const e = await readCellAt(page, `E${row}`);
+    if (e === null) return false;
+    if (e !== '') { probeCol = 'E'; own = e; }
+  }
+
+  // 整行本来就是空的，没什么可删 —— 直接当成功，避免在空行上盲按
+  if (own === '') {
+    sendLog('info', `  第 ${row} 行已是空行，跳过`);
+    return true;
+  }
+
+  const candidates = workingCombo ? [workingCombo] : comboCandidates();
+
+  for (let i = 0; i < candidates.length; i++) {
+    const mods = candidates[i];
+
+    if (!await selectWholeRow(page, row)) return false;
+
+    try {
+      await pressCombo(page, 'Minus', mods);
+    } catch (e) {
+      sendLog('error', `  删行按键失败: ${e.message}`);
+      return false;
+    }
+    await sleep(900);
+
+    // 删成功：这个位置的内容变了（被下面的行顶上来，或变空）
+    const nowHere = await readCellAt(page, `${probeCol}${row}`);
+    if (nowHere !== own) {
+      if (!workingCombo) {
+        workingCombo = mods;
+        sendLog('info', `  行操作快捷键: ${mods.join('+')}`);
+      }
+      return true;
+    }
+
+    if (i < candidates.length - 1) {
+      sendLog('warn', `  ${mods.join('+')}+- 无效，换一组试`);
+      continue;
+    }
+    sendLog('error', `  删行校验失败 (第${row}行): 内容仍为 "${nowHere}"，按键未生效`);
+    return false;
+  }
+
+  return false;
+}
+
+// 从下往上删除 startRow..endRow，避免行号漂移
+async function deleteRowRange(page, startRow, endRow) {
+  if (endRow < startRow) return true;
+  sendLog('info', `删除往期行: 第 ${startRow} ~ ${endRow} 行（整行）`);
+  for (let r = endRow; r >= startRow; r--) {
+    if (!await deleteRow(page, r)) {
+      sendLog('error', `  删除第 ${r} 行失败，停止`);
+      return false;
+    }
+  }
+  sendLog('info', '  往期行已清空');
+  return true;
 }
 
 // ============================================================
 // 单元格验证
 // ============================================================
+// 只读目标单元格判断上传是否落位。
+// 旧实现是整页搜文件名，文件落在任何格子里都算成功，掩盖了错位上传。
 async function checkCellFromPage(cell, fileName) {
   try {
     await ensureBrowser();
     const core = require('./core');
     const page = core.playwrightCtx.page;
 
-    const navOk = await page.evaluate(({ cellAddr, selector }) => {
-      const ns = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      const nb = document.querySelector(selector);
-      if (!nb) return false;
-      ns.call(nb, cellAddr);
-      nb.dispatchEvent(new Event('input', { bubbles: true }));
-      nb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-      return true;
-    }, { cellAddr: cell, selector: CONFIG.selectors.cellInput });
-
-    if (!navOk) return false;
-    await sleep(2000);
+    if (!await navigateToCell(page, cell)) return false;
 
     const hasError = await page.evaluate(() => {
       const toasts = document.querySelectorAll('[class*="toast"], [class*="notification"], [class*="message"]');
@@ -135,17 +541,8 @@ async function checkCellFromPage(cell, fileName) {
       return false;
     }
 
-    const hasContent = await page.evaluate((fname) => {
-      const all = document.querySelectorAll('*');
-      for (const el of all) {
-        if (el.children.length === 0 && el.textContent && el.textContent.includes(fname)) {
-          return true;
-        }
-      }
-      return false;
-    }, fileName);
-
-    return hasContent;
+    const content = await readCellContent(page);
+    return !!(content && content.includes(fileName));
   } catch (_) {
     return false;
   }
@@ -156,19 +553,9 @@ async function checkCellFromPage(cell, fileName) {
 // ============================================================
 async function clearCellContent(page, cell) {
   try {
-    const navOk = await page.evaluate(({ cellAddr, selector }) => {
-      const ns = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      const nb = document.querySelector(selector);
-      if (!nb) return false;
-      ns.call(nb, cellAddr);
-      nb.dispatchEvent(new Event('input', { bubbles: true }));
-      nb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-      nb.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-      return true;
-    }, { cellAddr: cell, selector: CONFIG.selectors.cellInput });
-
-    if (!navOk) {
-      sendLog('warn', `  clearCell: 无法导航到 ${cell}`);
+    // 导航未确认成功时不能按 Delete，否则会删掉当前选中的其它单元格
+    if (!await navigateToCell(page, cell)) {
+      sendLog('warn', `  clearCell: 无法导航到 ${cell}，跳过清除`);
       return false;
     }
 
@@ -184,51 +571,97 @@ async function clearCellContent(page, cell) {
 }
 
 // ============================================================
-// 清除表格行
+// 行位置确定（按需插行）
+//
+// 做法：先把文件登记进结构，再按结构算出它该在第几行。
+// 如果这是一个全新的 (分组,版本) 组合，表格里就要多一行 —— 在目标位置插进去。
+// 插行会把下面的内容整体下移，而我们的行号是按结构算的，所以不需要改任何记录。
 // ============================================================
-async function clearTableRows(startRow, endRow) {
-  const core = require('./core');
-  const page = core.playwrightCtx.page;
-  if (!page) return;
+async function resolveCellWithInsert(page, stateObj, cls) {
+  if (!stateObj.layout) stateObj.layout = emptyLayout();
 
-  const rowCount = endRow - startRow + 1;
-  sendLog('info', `清除往期内容: D/E列 第${startRow}行 ~ 第${endRow}行`);
+  // 登记前先算一次旧版式，用于判断该在哪插行
+  const before = computeRows(stateObj.layout);
+  const { isNewRow, key } = registerInLayout(stateObj.layout, cls);
+  const after = computeRows(stateObj.layout);
 
-  const navToCell = async (cell) => {
-    const ok = await page.evaluate(({ cellAddr, selector }) => {
-      const ns = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      const nb = document.querySelector(selector);
-      if (!nb) return false;
-      ns.call(nb, cellAddr);
-      nb.dispatchEvent(new Event('input', { bubbles: true }));
-      nb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-      nb.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-      return true;
-    }, { cellAddr: cell, selector: CONFIG.selectors.cellInput });
-    if (!ok) {
-      sendLog('warn', `  清除: 无法导航到 ${cell}`);
-      throw new Error(`nav_failed:${cell}`);
+  const targetRow = after.rows.get(key);
+  if (!targetRow) {
+    sendLog('error', `  行号计算失败: ${key}`);
+    return null;
+  }
+
+  if (!isNewRow) {
+    // 老位置（同分组同版本的另一列），直接用
+    return `${cls.col}${targetRow}`;
+  }
+
+  // 新行：需要在表格里插进去。插入位置 = 目标行
+  // 但如果目标行在原有内容的末尾之后，表格本来就是空的，不用插
+  const needInsert = targetRow <= before.lastRow;
+
+  if (needInsert) {
+    sendLog('info', `  新增 ${cls.block}/${cls.theme}${cls.variant ? '【' + cls.variant + '】' : ''} → 在第 ${targetRow} 行插入`);
+    if (!await insertRowAbove(page, targetRow, cls.col === 'D' ? 'E' : 'D')) {
+      // 插行失败：把刚登记的回滚，避免结构和表格不一致
+      rollbackRegister(stateObj.layout, cls);
+      sendLog('error', '  插行失败，已跳过此文件（结构已回滚）');
+      return null;
     }
-    await sleep(300);
-  };
+  } else {
+    sendLog('info', `  新增 ${cls.block}/${cls.theme}${cls.variant ? '【' + cls.variant + '】' : ''} → 第 ${targetRow} 行（表格末尾，无需插行）`);
+  }
 
-  const clearColumn = async (col) => {
-    await navToCell(`${col}${startRow}`);
-    await page.keyboard.down('Shift');
-    for (let i = 0; i < rowCount; i++) {
-      await page.keyboard.press('ArrowDown');
-      await sleep(80);
-    }
-    await page.keyboard.up('Shift');
-    await sleep(200);
-    await page.keyboard.press('Delete');
-    await sleep(500);
-    sendLog('info', `  已清除 ${col}${startRow}:${col}${endRow}`);
-  };
+  // 新块产生的空行无需特殊处理：插行时下面内容整体下移，空行自然形成
 
-  await clearColumn('D');
-  await clearColumn('E');
-  sendLog('info', '  清除完成');
+  return `${cls.col}${targetRow}`;
+}
+
+// 插行失败时回滚登记，保持结构与表格一致
+function rollbackRegister(layout, cls) {
+  const { block, groupKey, variant } = cls;
+  const blk = layout[block];
+  if (!blk) return;
+  const g = blk.groups[groupKey];
+  if (!g) return;
+
+  // 只在该版本还没有任何文件时才摘掉
+  const v = g.variants[variant];
+  if (v && !v.D && !v.E) {
+    delete g.variants[variant];
+    const i = g.order.indexOf(variant);
+    if (i !== -1) g.order.splice(i, 1);
+  }
+  // 分组空了就摘掉分组
+  if (!g.order.length) {
+    delete blk.groups[groupKey];
+    const j = blk.order.indexOf(groupKey);
+    if (j !== -1) blk.order.splice(j, 1);
+  }
+}
+
+// 按当前结构算出某个文件现在在哪个格子（不登记、不插行）。
+// 必须这样算而不能用存下来的地址：插行会让下面所有行号下移，
+// 存档里的绝对地址会过期，拿它去重传就会传错格子。
+function currentCellOf(stateObj, cls) {
+  if (!stateObj || !stateObj.layout) return null;
+  const blk = stateObj.layout[cls.block];
+  if (!blk) return null;
+  const g = blk.groups[cls.groupKey];
+  if (!g || !g.variants[cls.variant]) return null;
+  const { rows } = computeRows(stateObj.layout);
+  const row = rows.get(`${cls.block}|${cls.groupKey}|${cls.variant}`);
+  return row ? `${cls.col}${row}` : null;
+}
+
+// 上传成功后把文件登记到结构里（占住 D 或 E）
+function recordInLayout(layout, cls, fileName) {
+  const blk = layout[cls.block];
+  if (!blk) return;
+  const g = blk.groups[cls.groupKey];
+  if (!g) return;
+  if (!g.variants[cls.variant]) g.variants[cls.variant] = { D: null, E: null };
+  g.variants[cls.variant][cls.col] = fileName;
 }
 
 // ============================================================
@@ -249,13 +682,35 @@ async function uploadOneFile(filePath, targetCell = null) {
     return { success: false, reason: 'classify_failed' };
   }
 
-  sendLog('uploading', `上传: ${fileName} (${cls.keyword}-${cls.variant} → ${cls.col}列)`);
+  const vLabel = cls.variant ? `【${cls.variant}】` : '(无版本)';
+  sendLog('uploading', `上传: ${fileName} (${cls.block}/${cls.theme}${vLabel} → ${cls.col}列)`);
 
-  const cell = targetCell || allocateCell(core.state, cls);
+  // 先确保浏览器就绪 —— 行位置的确定需要操作表格（可能要插行）
+  let page = null;
+  try {
+    await ensureBrowser();
+    page = core.playwrightCtx.page;
+  } catch (e) {
+    sendLog('error', `  浏览器不可用: ${e.message}`);
+    return { success: false, reason: 'browser_unavailable' };
+  }
+
+  let cell = targetCell;
+  if (!cell) {
+    const resolved = await resolveCellWithInsert(page, core.state, cls);
+    if (!resolved) return { success: false, reason: 'row_alloc_failed' };
+    cell = resolved;
+  }
   sendLog('info', `  目标: ${cell}`);
 
+  // 不覆盖已有内容：目标格非空且不是本文件时，停下来报警
+  const existing = await readCellAt(page, cell);
+  if (existing && !existing.includes(fileName)) {
+    sendLog('error', `  ${cell} 已有内容，为避免覆盖已跳过: ${existing.slice(0, 40)}`);
+    return { success: false, reason: 'cell_occupied' };
+  }
+
   let dragResult = '';
-  let page = null;
   let fileSize = 0;
   for (let attempt = 0; attempt <= CONFIG.maxRetries; attempt++) {
     if (core.stopRequested) return { success: false, reason: 'stopped' };
@@ -271,25 +726,22 @@ async function uploadOneFile(filePath, targetCell = null) {
       await ensureBrowser();
       page = core.playwrightCtx.page;
 
-      const navResult = await page.evaluate(({ cellAddr, selector }) => {
-        const ns = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-        const nb = document.querySelector(selector);
-        if (!nb) return 'ERR:no_cell_input';
-        ns.call(nb, cellAddr);
-        nb.dispatchEvent(new Event('input', { bubbles: true }));
-        nb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-        nb.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-        return 'ok';
-      }, { cellAddr: cell, selector: CONFIG.selectors.cellInput });
-
-      if (navResult !== 'ok') {
-        sendLog('error', `  无法定位单元格 ${cell} (${navResult})`);
-        if (attempt === CONFIG.maxRetries) return { success: false, reason: 'cell_nav_failed' };
+      // 导航未确认成功就绝不投放：文件会落在用户当前手选的格子上，污染表格
+      if (!await navigateToCell(page, cell)) {
+        if (attempt === CONFIG.maxRetries) {
+          sendLog('error', `  放弃上传 ${fileName}：无法选中 ${cell}`);
+          return { success: false, reason: 'cell_nav_failed' };
+        }
         continue;
       }
 
       if (targetCell) {
         await clearCellContent(page, cell);
+        // 清除后重新确认选区（Delete 不该移动选区，但以防万一）
+        if (!await navigateToCell(page, cell)) {
+          if (attempt === CONFIG.maxRetries) return { success: false, reason: 'cell_nav_failed' };
+          continue;
+        }
       }
 
       await page.evaluate((tempId) => {
@@ -422,7 +874,9 @@ async function uploadOneFile(filePath, targetCell = null) {
     await sleep(500);
 
     try {
-      const prog = await page.evaluate(() => {
+      // 每次取最新句柄：中途若发生句柄刷新，旧的 page 会失效
+      const pg = core.playwrightCtx.page || page;
+      const prog = await pg.evaluate(() => {
         const p = window.__uploadProgress;
         return p || { loaded: 0, total: 0, pct: 0 };
       });
@@ -440,6 +894,7 @@ async function uploadOneFile(filePath, targetCell = null) {
       if (confirmed) {
         sendFloatProgress(100, '✓ 完成');
         sendLog('done', `✓ 完成: ${fileName} → ${cell}`);
+        if (core.state && core.state.layout) recordInLayout(core.state.layout, cls, fileName);
         return { success: true, cell, cls };
       }
       const sec = tick / 2;
@@ -453,7 +908,11 @@ async function uploadOneFile(filePath, targetCell = null) {
 }
 
 module.exports = {
-  classifyFile, allocateCell,
-  checkCellFromPage, clearCellContent, clearTableRows,
+  classifyFile, extractAccount, stripMarkers, BLOCK_ORDER,
+  emptyLayout, computeRows, registerInLayout, recordInLayout, compareVariant,
+  resolveCellWithInsert, currentCellOf,
+  findNameBox, readCurrentCell, navigateToCell, readCellContent, readCellAt,
+  selectWholeRow, insertRowAbove, deleteRow, deleteRowRange,
+  checkCellFromPage, clearCellContent,
   uploadOneFile,
 };
