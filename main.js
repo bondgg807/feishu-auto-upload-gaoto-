@@ -81,6 +81,9 @@ const ACTIVATION_HASHES = [
 
 let usedActivations = [];
 
+// 数据目录不可写时记下原因，界面启动后弹给用户看
+let dataDirError = null;
+
 function loadUsedActivations() {
   try {
     const f = path.join(core.CONFIG.dataDir, 'activations.json');
@@ -401,10 +404,14 @@ function setupIPC() {
   // 附上版本号给界面显示。只在返回值上加，不写进配置文件，
   // 否则存档里会留一个过期的版本号字段。
   ipcMain.handle('get-config', () => {
-    if (!core.config) return null;
-    return Object.assign({}, core.config, {
+    // 即便还没有配置，也要把这几项带回去 ——
+    // 数据目录不可写时 core.config 正好是 null，而那恰恰是最需要告诉用户的时候。
+    // 返回对象里没有 activated 字段，界面仍会走到「弹激活框」那条分支。
+    const base = core.config || {};
+    return Object.assign({}, base, {
       appVersion: app.getVersion(),
       platform: process.platform,     // 界面要据此调整标题栏留白（Mac 圆点在左）
+      dataDirError,                   // 非空表示数据目录不可写，配置存不下来
     });
   });
 
@@ -438,8 +445,11 @@ function setupIPC() {
     core.seen = {};
     for (const [fp] of Object.entries(core.state.processedFiles || {})) {
       try {
-        const winPath = fp.replace(/\//g, '\\');
-        core.seen[winPath] = fs.statSync(winPath).mtimeMs;
+        // 存档里的键一律用正斜杠。Windows 下要换回反斜杠才能 stat；
+        // macOS 本来就是正斜杠，换了会得到无效路径 —— seen 表整个为空，
+        // 「文件更新后重传」就失效了。
+        const real = process.platform === 'win32' ? fp.replace(/\//g, '\\') : fp;
+        core.seen[real] = fs.statSync(real).mtimeMs;
       } catch (_) {}
     }
 
@@ -633,12 +643,25 @@ function checkPatchUpdate() {
   // Windows 上 Electron 的 ASAR 补丁 fs 会锁定文件，必须关闭
   process.noAsar = true;
   try {
-    const exeDir = path.dirname(process.execPath);
-    const patchDir = path.join(exeDir, 'patch');
+    // 补丁放哪都认：
+    //   Windows —— exe 同级的 patch/（一直如此，用户习惯）
+    //   macOS   —— exe 同级在 .app 包体内部，用户不好放，
+    //              所以也认数据目录下的 patch/
+    const candidates = [
+      path.join(path.dirname(process.execPath), 'patch'),
+      path.join(core.CONFIG.dataDir, 'patch'),
+    ];
+    let patchDir = null;
+    for (const d of candidates) {
+      if (fs.existsSync(path.join(d, 'app.asar')) && fs.existsSync(path.join(d, 'patch.json'))) {
+        patchDir = d;
+        break;
+      }
+    }
+    if (!patchDir) return;
+
     const patchAsar = path.join(patchDir, 'app.asar');
     const patchJson = path.join(patchDir, 'patch.json');
-
-    if (!fs.existsSync(patchAsar) || !fs.existsSync(patchJson)) return;
 
     const patchInfo = JSON.parse(fs.readFileSync(patchJson, 'utf-8'));
     const currentVer = app.getVersion();
@@ -670,15 +693,34 @@ app.whenReady().then(async () => {
   // 抢锁失败的实例不建窗口（app.quit() 是异步的，否则会闪一下）
   if (!gotTheLock) return;
 
-  if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
+  // 建数据目录。这里**绝不能让异常漏出去** ——
+  // 它一抛，后面的 setupIPC() 就整段跳过，而窗口已经由 Electron 渲染出来，
+  // 于是界面看着正常、但所有 IPC 调用全部失败：
+  // 档位能调（纯 CSS，不走 IPC），设置点不开、启动卡在 STARTING、
+  // 激活框也不弹（init() 第一行 await getConfig() 就被拒绝、整个函数中断）。
+  // macOS 上尤其容易踩：旧版本把 data 放在 .app 包体内部，而包体常常只读。
+  let dataDirOk = true;
+  try {
+    if (!fs.existsSync(core.CONFIG.dataDir)) {
+      fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
+    }
+    // 真写一个文件验证可写 —— 某些情况下目录存在却不允许写入
+    const probe = path.join(core.CONFIG.dataDir, '.write-test');
+    fs.writeFileSync(probe, 'ok');
+    fs.unlinkSync(probe);
+  } catch (e) {
+    dataDirOk = false;
+    dataDirError = `${core.CONFIG.dataDir}\n${e && e.message || e}`;
+  }
 
-  const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
-  app.setPath('userData', electronDataDir);
-
-  core.cleanOldLogs();
-  loadUsedActivations();
-  core.config = core.loadConfig();
-  core.closeAction = (core.config && core.config.closeAction) || null;
+  if (dataDirOk) {
+    const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
+    try { app.setPath('userData', electronDataDir); } catch (_) {}
+    try { core.cleanOldLogs(); } catch (_) {}
+    try { loadUsedActivations(); } catch (_) {}
+    try { core.config = core.loadConfig(); } catch (_) { core.config = null; }
+    core.closeAction = (core.config && core.config.closeAction) || null;
+  }
 
   setupIPC();
   checkPatchUpdate();

@@ -293,9 +293,16 @@ $toggleBtn.addEventListener('click', async () => {
   } else {
     $toggleBtn.disabled = true;
     $toggleBtn.innerHTML = '<span class="ic">▶</span>STARTING';
-    const r = await window.api.startMonitor();
+    // IPC 若没有处理器，invoke 会被拒绝；不接住的话后面两行都不执行，
+    // 按钮就永远停在 STARTING，用户看不出发生了什么。
+    try {
+      const r = await window.api.startMonitor();
+      if (!r || !r.success) addLog('error', (r && r.message) || '启动失败');
+    } catch (e) {
+      addLog('error', '启动失败：主进程未响应（' + (e && e.message || e) + '）');
+      setRunning(false);
+    }
     $toggleBtn.disabled = false;
-    if (!r.success) addLog('error', r.message || '启动失败');
   }
 });
 
@@ -471,13 +478,36 @@ $updateRestartBtn.addEventListener('click', () => window.api.restartApp());
 // 初始化
 // ============================================================
 async function init() {
-  const cfg = await window.api.getConfig();
+  // 取配置要容错：主进程若没注册 IPC（早先数据目录建失败就会这样），
+  // 这里会抛错而让 init 整段中断 —— 结果是界面在、档位能调（纯 CSS），
+  // 但激活框不弹、设置点不开、启动卡在 STARTING，看不出任何原因。
+  let cfg = null;
+  let ipcBroken = false;
+  try {
+    cfg = await window.api.getConfig();
+  } catch (e) {
+    ipcBroken = true;
+    addLog('error', '主进程未就绪，功能不可用：' + (e && e.message || e));
+  }
 
   if (cfg && cfg.appVersion) $appVer.textContent = 'v' + cfg.appVersion;
   // Mac 的窗口圆点在左上角，头部留白要换边（见 style.css 的 .is-mac）
   if (cfg && cfg.platform === 'darwin') document.body.classList.add('is-mac');
   rainEnabled = !cfg || cfg.rainEnabled !== false;
   applyVisual(cfg && cfg.visualLevel !== undefined ? cfg.visualLevel : 1);
+
+  // 数据目录不可写：配置存不下来，先把原因明确告诉用户，不要让他们对着
+  // 一个点不动的界面猜。
+  if (ipcBroken || (cfg && cfg.dataDirError)) {
+    const detail = (cfg && cfg.dataDirError) || '主进程 IPC 未注册';
+    addLog('error', '数据目录无法写入，配置与日志都存不下来');
+    addLog('error', detail);
+    if (cfg && cfg.platform === 'darwin') {
+      addLog('warn', '请把「飞书自动上传.app」拖到「应用程序」文件夹后再打开，');
+      addLog('warn', '或先双击解压目录里的「首次使用.command」');
+    }
+    return;
+  }
 
   if (!cfg || !cfg.activated) {
     $activationModal.classList.remove('hidden');
@@ -490,9 +520,10 @@ async function init() {
     setTimeout(() => $nameInput.focus(), 100);
   }
 
-  const st = await window.api.getStatus();
-  if (st && st.running) setRunning(true);
-  else setRunning(false);
+  try {
+    const st = await window.api.getStatus();
+    setRunning(!!(st && st.running));
+  } catch (_) { setRunning(false); }
 }
 
 init();

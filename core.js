@@ -29,8 +29,27 @@ function setApp(app) { _app = app; }
 // 配置
 // ============================================================
 const CONFIG = {
+  // 数据目录（配置、状态、日志、补丁解包）
+  //
+  // Windows：exe 同级的 data/ —— 补丁文件夹也放在那里，用户习惯如此。
+  //
+  // macOS：必须放到用户目录，不能用 execPath 推。
+  //   process.execPath 是 /…/飞书自动上传.app/Contents/MacOS/飞书自动上传，
+  //   取 dirname 得到的是 .app 包体内部。往里写有三个问题：
+  //     1. 破坏 ad-hoc 签名，之后可能打不开；
+  //     2. 包体常常只读 —— 未签名应用被 Gatekeeper 搬到只读临时路径运行
+  //        （App Translocation），建目录直接失败；
+  //     3. 用户换个位置放 app，数据就丢了。
+  //   失败后果很重：main.js 启动时建这个目录，抛错会让 setupIPC() 整段跳过，
+  //   界面还在但所有 IPC 调用全部失败 —— 表现为「档位能调、设置点不开、
+  //   启动卡在 STARTING、激活框也不弹」。
   get dataDir() {
-    return path.join(_app && _app.isPackaged ? path.dirname(process.execPath) : __dirname, 'data');
+    if (!(_app && _app.isPackaged)) return path.join(__dirname, 'data');
+    if (process.platform === 'darwin') {
+      const home = process.env.HOME || (_app.getPath && _app.getPath('home')) || __dirname;
+      return path.join(home, 'Library', 'Application Support', '飞书自动上传');
+    }
+    return path.join(path.dirname(process.execPath), 'data');
   },
   pollInterval: 3,
   maxRetries: 3,
