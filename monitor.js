@@ -11,7 +11,7 @@ const {
   isVideoFile, isUuidTempFile, saveState,
 } = require('./core');
 const { ensureBrowser, healthCheck } = require('./browser');
-const { uploadOneFile, deleteRowRange, classifyFile, currentCellOf } = require('./upload');
+const { uploadOneFile, deleteRowRange, classifyFile, currentCellOf, computeRows } = require('./upload');
 
 // 同一个文件最多重试几次。到上限后不再每轮扫描都试 ——
 // 持续性失败（比如目标格被占用）会把日志刷满，真问题反而看不见。
@@ -120,7 +120,27 @@ async function monitorLoop() {
 
       if (today !== currentDate) {
         sendLog('info', `日期变更: ${currentDate} → ${today}`);
-        const prevUsedRows = core.state.usedRows || 1;
+
+        // 昨天用到第几行：按版式结构算，而不是只看 usedRows。
+        //
+        // usedRows 记的是「写入那一刻的行号」，而插行只把已有内容往下顶，
+        // 被顶到计数器之下的行，清理时就够不着了。
+        // 例：混剪先落在第 2 行（usedRows=2），之后普通视频不断插在它上面，
+        // 把它顶到第 9 行，而那些新文件都写在第 2~7 行、不会抬高 usedRows，
+        // 于是清理只删到第 7 行，混剪那行留在表里 —— 这就是「隔天没删干净」。
+        //
+        // 结构算出来的 lastRow 才是真实末行。两者取大值：
+        // 旧状态档可能没有 layout，这时仍退回 usedRows。
+        let prevUsedRows = core.state.usedRows || 1;
+        if (core.state.layout) {
+          try {
+            const { lastRow } = computeRows(core.state.layout);
+            if (lastRow > prevUsedRows) {
+              sendLog('info', `  按版式算到第 ${lastRow} 行（计数器记的是 ${prevUsedRows}）`);
+              prevUsedRows = lastRow;
+            }
+          } catch (_) { /* 结构损坏就按计数器来 */ }
+        }
 
         const todayDir = getTodayDir();
         if (!fs.existsSync(todayDir)) {
