@@ -1076,6 +1076,7 @@ module.exports = {
   resolveCellWithInsert, currentCellOf,
   findNameBox, readCurrentCell, navigateToCell, readCellContent, readCellAt,
   selectWholeRow, insertRowAbove, deleteRow, deleteRowRange, clearRangeDE,
+  comboCandidates,
   checkCellFromPage, clearCellContent,
   uploadOneFile,
 };

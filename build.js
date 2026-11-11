@@ -13,6 +13,21 @@ const isPatch = process.argv.includes('--patch');
 
 console.log(`=== 飞书视频自动上传 - ${isPatch ? '补丁构建' : '完整构建'} ===\n`);
 
+// 打包前自检。Windows 和 macOS 共用这份源码、平台差异靠 process.platform 分支，
+// 改一边有可能顺手碰坏另一边（数据目录就是两平台共用一个 getter）。
+// 不通过就不往下走 —— 宁可现在失败，也别发出去才发现。
+// 加 --skip-check 可跳过（仅用于排查自检脚本本身的问题）。
+if (!process.argv.includes('--skip-check')) {
+  console.log('自检...');
+  try {
+    execSync('node check.js', { cwd: __dirname, stdio: 'inherit' });
+    console.log('');
+  } catch (_) {
+    console.error('\n自检未通过，已停止构建。');
+    process.exit(1);
+  }
+}
+
 const dataDir = path.join(__dirname, 'data');
 const distDir = path.join(__dirname, 'dist');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf-8'));
