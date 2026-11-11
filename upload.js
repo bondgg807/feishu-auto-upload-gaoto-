@@ -23,6 +23,14 @@ const { ensureBrowser, dismissOverwriteDialog } = require('./browser');
 // ============================================================
 
 // 块顺序（决定表格里从上到下的排列）
+//
+// 「无平台」不再作为新文件的归类目标：没有平台标记的文件占 D 列，
+// 和视频号版（E 列）本就是同一个视频的两个版本，应当并排在同一行。
+// 原先把它单独成块，于是「浙江首考-【A】备忘录大字报」和
+// 「浙江首考视频号-【A】备忘录大字报」被分到两个区、隔着空行，排不到一起。
+//
+// 仍保留在顺序表里是为了兼容旧状态档 —— 里面可能已有归在该块下的记录，
+// 删掉会让这些行算不出行号、表格与模型错位。
 const BLOCK_ORDER = ['普通', '无平台', '修改', '混剪'];
 
 // 去掉「修改/迭代/修复/混剪」这类标记（可能写成（修改）、（修改1）、【修改】或裸写）。
@@ -72,22 +80,34 @@ function classifyFile(filePath) {
   }
 
   const account = extractAccount(clean);
-  const isMix = /混剪/.test(clean);
   const isModification = /修改|迭代|修复/.test(clean);
+
+  // 字母版本【A】~【Z】。有它就说明这是「某主题的第 N 个版本」，
+  // 即便名字里带「混剪」也只是个标签 —— 比如
+  // 「山东-决胜新中考【B】【混剪】【AI前贴】啥价-向小娅」，
+  // 真主题是「啥价」、版本是 B，该和它的视频号版并排，
+  // 不能当成编号混剪系列挤到一行里去。
+  const letterMatch = clean.match(/【([A-Z])】/);
+
+  // 编号混剪系列：名字含「混剪」且没有字母版本，如
+  // 「山东-决胜新中考-【AI前贴】【AI混剪】1」
+  const isMix = /混剪/.test(clean) && !letterMatch;
 
   let block, theme, variant;
 
   if (isMix) {
-    // 混剪：按账号分组，版本取结尾的「混剪N」的 N
+    // 按账号分组，版本取「混剪」后面的编号。
+    // 编号常写在括号外（【AI混剪】1），所以要允许中间隔一个右括号 ——
+    // 旧正则 /混剪\s*(\d+)\s*$/ 要求数字紧跟「混剪」，匹配不上「混剪】1」，
+    // 于是整个系列版本全空、8 个文件挤同一行，后面 7 个被「不覆盖」挡死。
     block = '混剪';
     theme = account;
-    const m = clean.match(/混剪\s*(\d+)\s*$/);
+    const m = clean.match(/混剪\s*[】\]）)]?\s*(\d+)/) || clean.match(/(\d+)\s*$/);
     variant = m ? m[1] : '';
   } else {
-    block = isModification ? '修改' : (platform === '无平台' ? '无平台' : '普通');
-    // 版本：单个大写字母 A-Z，可以没有
-    const vm = clean.match(/【([A-Z])】/);
-    variant = vm ? vm[1] : '';
+    // 无平台的文件也归「普通」：它占 D 列，和视频号版同主题同版本时要并排
+    block = isModification ? '修改' : '普通';
+    variant = letterMatch ? letterMatch[1] : '';
     // 主题：最后一个】之后的第一段；取不到就退回账号名
     const parts = clean.split('】');
     const last = parts[parts.length - 1];
