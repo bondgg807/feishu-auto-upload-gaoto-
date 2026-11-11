@@ -580,8 +580,71 @@ async function deleteRow(page, row) {
 }
 
 // 从下往上删除 startRow..endRow，避免行号漂移
+// 清空往期内容：把 D、E 两列从 startRow 到 endRow 整段选中，按一次 Delete。
+//
+// 原先是逐行删整行：每行要读探针、导航、选整行、按快捷键、再读回校验，
+// 约 3 秒一行 —— 20 行一分钟，50 行两分半，中间任一行失败整个流程就停。
+// 而跨天只需要内容清空，行结构留着无妨：状态档里的版式会重置，
+// 新的一天仍从第 2 行重新排，下面那些空行不影响任何计算。
+//
+// 只碰 D、E 两列，A/B/C 列若有你维护的内容不受影响。
+async function clearRangeDE(page, startRow, endRow) {
+  if (endRow < startRow) return true;
+
+  const range = `D${startRow}:E${endRow}`;
+  sendLog('info', `清空往期内容: ${range}`);
+
+  // 先找个有内容的格子当锚点，清完要回读确认它真的空了。
+  // 没有锚点说明这片区域本来就是空的，不用动。
+  //
+  // 只在开头几行里找：每读一格都要导航一次（约 450ms），扫整段 50 行
+  // 要花 45 秒，比逐行删还慢。而版式是从第 2 行往下紧排的，
+  // 块之间最多隔一个空行，所以内容必然在开头附近。
+  const scan = Math.min(6, endRow - startRow + 1);
+  const anchor = await findShiftAnchor(page, startRow, scan);
+  if (anchor === null) {
+    sendLog('warn', '  读不到内容，跳过清空');
+    return false;
+  }
+  if (anchor === undefined) {
+    sendLog('info', '  该区域本来就是空的，无需清空');
+    return true;
+  }
+
+  // 导航未确认成功时不能按 Delete —— 否则会删掉用户当前手选的格子
+  if (!await navigateToCell(page, range)) {
+    sendLog('error', `  无法选中 ${range}，跳过清空`);
+    return false;
+  }
+
+  // 焦点若留在名称框里，Delete 只是在输入框里退格
+  if (!await blurInputs(page)) {
+    sendLog('warn', '  焦点仍在输入框内，清空可能失效');
+  }
+
+  await sleep(400);
+  await page.keyboard.press('Delete');
+  await sleep(900);
+
+  // 回读锚点确认
+  const after = await readCellAt(page, `${anchor.col}${anchor.row}`);
+  if (after === anchor.value) {
+    sendLog('error', `  清空校验失败: ${anchor.col}${anchor.row} 仍为 "${after}"`);
+    return false;
+  }
+
+  sendLog('info', `  往期内容已清空（${range}）`);
+  return true;
+}
+
+// 逐行删整行。保留给需要真正移除行的场合，以及整段清空失败时兜底。
 async function deleteRowRange(page, startRow, endRow) {
   if (endRow < startRow) return true;
+
+  // 先试整段清内容 —— 快得多，也不依赖插删行的快捷键
+  if (await clearRangeDE(page, startRow, endRow)) return true;
+
+  sendLog('warn', '整段清空未成功，退回逐行删除');
   sendLog('info', `删除往期行: 第 ${startRow} ~ ${endRow} 行（整行）`);
   for (let r = endRow; r >= startRow; r--) {
     if (!await deleteRow(page, r)) {
@@ -1012,7 +1075,7 @@ module.exports = {
   emptyLayout, computeRows, registerInLayout, recordInLayout, compareVariant,
   resolveCellWithInsert, currentCellOf,
   findNameBox, readCurrentCell, navigateToCell, readCellContent, readCellAt,
-  selectWholeRow, insertRowAbove, deleteRow, deleteRowRange,
+  selectWholeRow, insertRowAbove, deleteRow, deleteRowRange, clearRangeDE,
   checkCellFromPage, clearCellContent,
   uploadOneFile,
 };
