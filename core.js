@@ -12,6 +12,9 @@ const fs = require('fs');
 let mainWindow = null;
 let floatWindow = null;
 let tray = null;
+let trayUpdater = null;
+let trayStatus = 'stopped';
+let trayProgress = 0;
 let monitoring = false;
 let stopRequested = false;
 let playwrightCtx = { app: null, page: null };
@@ -49,6 +52,7 @@ const CONFIG = {
       const home = process.env.HOME || (_app.getPath && _app.getPath('home')) || __dirname;
       return path.join(home, 'Library', 'Application Support', '飞书自动上传');
     }
+    if (process.platform === 'win32') return path.win32.join(path.win32.dirname(process.execPath), 'data');
     return path.join(path.dirname(process.execPath), 'data');
   },
   pollInterval: 3,
@@ -178,9 +182,13 @@ function getTableConfig() {
 // 日志 & 状态推送
 // ============================================================
 function sendFloatStatus(status, step) {
+  trayStatus = status === 'running' && /上传/.test(step || '') ? 'uploading' : status;
+  if (trayStatus !== 'uploading') trayProgress = 0;
+  if (trayUpdater) trayUpdater(trayStatus, trayProgress);
   if (floatWindow && !floatWindow.isDestroyed()) {
-    floatWindow.show();
-    floatWindow.webContents.send('float-status-update', { status, step });
+    // 状态更新可能每个文件触发多次。不要在这里 show()：Electron 会激活
+    // 悬浮窗所在应用，打断用户当前窗口。仅更新已经可见的悬浮窗。
+    if (floatWindow.isVisible()) floatWindow.webContents.send('float-status-update', { status, step });
   }
 }
 
@@ -201,11 +209,17 @@ function sendStatus(running) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('status-changed', { running });
   }
-  if (running) sendFloatStatus('running', '监控中…');
-  else sendFloatStatus('stopped', '');
+  if (running) {
+    // 开始监控时最多显示一次，并保持当前前台应用不变。
+    if (floatWindow && !floatWindow.isDestroyed() && !floatWindow.isVisible()) floatWindow.showInactive();
+    sendFloatStatus('running', '监控中…');
+  } else sendFloatStatus('stopped', '');
 }
 
 function sendFloatProgress(pct, text) {
+  trayStatus = 'uploading';
+  trayProgress = Math.max(0, Math.min(100, Number(pct) || 0));
+  if (trayUpdater) trayUpdater(trayStatus, trayProgress);
   if (floatWindow && !floatWindow.isDestroyed()) {
     floatWindow.webContents.send('float-progress-update', { pct, text });
   }
@@ -288,6 +302,7 @@ module.exports = {
   get mainWindow() { return mainWindow; }, set mainWindow(v) { mainWindow = v; },
   get floatWindow() { return floatWindow; }, set floatWindow(v) { floatWindow = v; },
   get tray() { return tray; }, set tray(v) { tray = v; },
+  setTrayUpdater(fn) { trayUpdater = fn; if (trayUpdater) trayUpdater(trayStatus, trayProgress); },
   get monitoring() { return monitoring; }, set monitoring(v) { monitoring = v; },
   get stopRequested() { return stopRequested; }, set stopRequested(v) { stopRequested = v; },
   get playwrightCtx() { return playwrightCtx; },

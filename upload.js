@@ -14,7 +14,7 @@ const { ensureBrowser, dismissOverwriteDialog } = require('./browser');
 // 解析顺序：剥前缀和标记 → 定列 → 定块 → 取主题和版本 → 拼分组键。
 //
 // 列（看平台标记，IP 开头优先）：
-//   以 IP 开头   → D 列（哪怕后面还有「视频号」，如 IP春春49视频号）
+//   以 IP 开头   → D 列（哪怕后面还有「视频号」，如 IP示例账号49视频号）
 //   含「视频号」 → E 列
 //   两者都没有   → D 列
 //
@@ -37,7 +37,7 @@ const { ensureBrowser, dismissOverwriteDialog } = require('./browser');
 //      和它的视频号版（E 列）本就是同一视频的两面，必须同块才能并排。
 //      BLOCK_ORDER 里仍留着这个名字，只为兼容旧状态档里已有的记录。
 //   2. 带字母版本的「混剪」不算编号混剪系列。例如
-//      「山东-决胜新中考【B】【混剪】【AI前贴】啥价-向小娅」，
+//      「示例部门【B】【混剪】【AI前贴】啥价-示例作者」，
 //      真主题是「啥价」、版本是 B，「混剪」只是个标签。
 // ============================================================
 
@@ -45,15 +45,15 @@ const { ensureBrowser, dismissOverwriteDialog } = require('./browser');
 //
 // 「无平台」不再作为新文件的归类目标：没有平台标记的文件占 D 列，
 // 和视频号版（E 列）本就是同一个视频的两个版本，应当并排在同一行。
-// 原先把它单独成块，于是「浙江首考-【A】备忘录大字报」和
-// 「浙江首考视频号-【A】备忘录大字报」被分到两个区、隔着空行，排不到一起。
+// 原先把它单独成块，于是「示例部门-【A】备忘录大字报」和
+// 「示例部门视频号-【A】备忘录大字报」被分到两个区、隔着空行，排不到一起。
 //
 // 仍保留在顺序表里是为了兼容旧状态档 —— 里面可能已有归在该块下的记录，
 // 删掉会让这些行算不出行号、表格与模型错位。
 const BLOCK_ORDER = ['普通', '无平台', '修改', '混剪'];
 
 // 去掉「修改/迭代/修复/混剪」这类标记（可能写成（修改）、（修改1）、【修改】或裸写）。
-// 必须先去掉再判 IP 前缀和提账号，否则「（修改）IP春春」会被当成一个新账号，
+// 必须先去掉再判 IP 前缀和提账号，否则「（修改）IP示例账号」会被当成一个新账号，
 // 导致同一视频的 IP 版和视频号版分到两行、并排不上。
 //
 // 标记后面可能跟编号：实际文件名里有「（修改1）」。原来的正则要求
@@ -69,7 +69,9 @@ function stripMarkers(s) {
 // 剥掉「日期-用户名-」前缀。
 // 不能只认开头：文件名可能以「（修改1）」之类的标记打头，前缀被挤到中间。
 function stripDatePrefix(s) {
-  return s.replace(/(^|[）)】\]\s])\d{4}-[^-]+-/, '$1');
+  // 同一批素材里同时存在 1204-abc- 和 1204abc- 两种历史格式。
+  // 两者都应剥掉日期及用户名，否则同一账号会生成不同 groupKey。
+  return s.replace(/(^|[）)】\]\s])\d{4}-?[^-]+-/, '$1');
 }
 
 // 账号名：第一个【之前的部分，去掉标记、IP 前缀、视频号字样、首尾的 - 和空格
@@ -84,7 +86,7 @@ function classifyFile(filePath) {
   const baseName = path.basename(filePath, path.extname(filePath));
   const clean = stripDatePrefix(baseName);
 
-  // 列 / 平台：IP 开头优先。判定前先去掉标记，否则「（修改）IP春春」判不出 IP
+  // 列 / 平台：IP 开头优先。判定前先去掉标记，否则「（修改）IP示例账号」判不出 IP
   const forPlatform = stripMarkers(clean);
   let platform, col;
   if (/^IP/i.test(forPlatform)) {
@@ -103,13 +105,13 @@ function classifyFile(filePath) {
 
   // 字母版本【A】~【Z】。有它就说明这是「某主题的第 N 个版本」，
   // 即便名字里带「混剪」也只是个标签 —— 比如
-  // 「山东-决胜新中考【B】【混剪】【AI前贴】啥价-向小娅」，
+  // 「示例部门【B】【混剪】【AI前贴】啥价-示例作者」，
   // 真主题是「啥价」、版本是 B，该和它的视频号版并排，
   // 不能当成编号混剪系列挤到一行里去。
-  const letterMatch = clean.match(/【([A-Z])】/);
+  const letterMatch = clean.match(/【([A-Z])(?:】|[-－])/);
 
   // 编号混剪系列：名字含「混剪」且没有字母版本，如
-  // 「山东-决胜新中考-【AI前贴】【AI混剪】1」
+  // 「示例部门-【AI前贴】【AI混剪】1」
   const isMix = /混剪/.test(clean) && !letterMatch;
 
   let block, theme, variant;
@@ -127,10 +129,14 @@ function classifyFile(filePath) {
     // 无平台的文件也归「普通」：它占 D 列，和视频号版同主题同版本时要并排
     block = isModification ? '修改' : '普通';
     variant = letterMatch ? letterMatch[1] : '';
-    // 主题：最后一个】之后的第一段；取不到就退回账号名
+    // 主题位于最后一个标签之后。末尾连字符后的最后一段通常是署名，
+    // 主题本身可能含连字符，保留中间内容，避免把关键词截成第一小段。
     const parts = clean.split('】');
     const last = parts[parts.length - 1];
-    theme = (last.split('-').filter(s => s.trim()).shift() || '').trim() || account;
+    const tail = last.split(/[（(]/)[0].trim();
+    const themeParts = tail.split(/[-－]/).map(s => s.trim()).filter(Boolean);
+    if (themeParts.length > 1) themeParts.pop();
+    theme = themeParts.join('-').trim() || account;
   }
 
   if (!theme) {
@@ -155,7 +161,7 @@ function classifyFile(filePath) {
 //
 // 结构形状（每个块一个键，键名取自 BLOCK_ORDER）：
 //   layout = {
-//     '普通':   { order: ['春春|原谅', ...], groups: { '春春|原谅': { order:['A','B'], variants:{ A:{D:'文件',E:null}, ... } } } },
+//     '普通':   { order: ['示例账号|原谅', ...], groups: { '示例账号|原谅': { order:['A','B'], variants:{ A:{D:'文件',E:null}, ... } } } },
 //     '无平台': {...}, '修改': {...}, '混剪': {...}
 //   }
 // 其中 '无平台' 只会在旧状态档里有内容 —— 新文件一律归 '普通'（见上面的分类说明）。
@@ -400,15 +406,22 @@ async function readCellAt(page, cell) {
 // 哪组校验通过就记住，后续直接用。比写死一个没验证过的组合可靠。
 // ============================================================
 
-// 候选修饰键组合，按平台排序（最可能的放前面）
-function comboCandidates() {
+// 飞书菜单中的 Mac 快捷键明确区分插行和删行的修饰键。
+function insertRowComboCandidates() {
   return process.platform === 'darwin'
-    ? [['Meta', 'Alt'], ['Control', 'Alt'], ['Meta', 'Shift']]
+    ? [['Control', 'Shift']]
     : [['Control', 'Alt']];
 }
 
-// 试出来并记住的那一组。null = 还没试过
-let workingCombo = null;
+function deleteRowComboCandidates() {
+  return process.platform === 'darwin'
+    ? [['Meta', 'Alt']]
+    : [['Control', 'Alt']];
+}
+
+// 试出来并记住插行与删行各自的快捷键。
+let workingInsertCombo = null;
+let workingDeleteCombo = null;
 
 // 把焦点从输入框里摘出来，让键盘事件进到表格网格。
 //
@@ -436,8 +449,17 @@ async function selectWholeRow(page, row) {
   }
 
   // 焦点还在名称框里的话，Shift+Space 会被输入框吃掉
-  if (!await blurInputs(page)) {
-    sendLog('warn', `  焦点仍在输入框内，整行选择可能失效`);
+  if (!await blurInputs(page)) return false;
+  const focused = await page.evaluate((selector) => {
+    const canvas = document.querySelector(selector);
+    if (!canvas) return false;
+    if (!canvas.hasAttribute('tabindex')) canvas.setAttribute('tabindex', '-1');
+    canvas.focus();
+    return document.activeElement === canvas;
+  }, CONFIG.selectors.dropCanvas);
+  if (!focused) {
+    sendLog('error', '无法将焦点交给表格，已取消插行');
+    return false;
   }
 
   try {
@@ -452,7 +474,7 @@ async function selectWholeRow(page, row) {
 
 // 按下指定修饰键 + 主键。mods 形如 ['Meta','Alt']
 async function pressCombo(page, key, mods) {
-  const keys = mods || workingCombo || comboCandidates()[0];
+  const keys = mods || insertRowComboCandidates()[0];
   for (const m of keys) await page.keyboard.down(m);
   try {
     await page.keyboard.press(key, { timeout: 5000 });
@@ -495,9 +517,14 @@ async function insertRowAbove(page, row) {
     sendLog('info', `  第 ${row} 行以下为空，无需插行`);
     return true;
   }
+  const nextBefore = await readCellAt(page, `${anchor.col}${anchor.row + 1}`);
+  if (nextBefore === null) {
+    sendLog('error', '插行前无法读取锚点下方的单元格');
+    return false;
+  }
 
   // 已经试出可用组合就只用它；否则逐个试，成功即记住
-  const candidates = workingCombo ? [workingCombo] : comboCandidates();
+  const candidates = workingInsertCombo ? [workingInsertCombo] : insertRowComboCandidates();
 
   for (let i = 0; i < candidates.length; i++) {
     const mods = candidates[i];
@@ -515,15 +542,24 @@ async function insertRowAbove(page, row) {
     // 插成功的判据：锚点内容出现在它原来的下一行，且原位置不再是它
     const moved = await readCellAt(page, `${anchor.col}${anchor.row + 1}`);
     const vacated = await readCellAt(page, `${anchor.col}${anchor.row}`);
+    if (moved === null || vacated === null) {
+      sendLog('error', '插行后无法读取表格，状态不确定，请核对表格');
+      return false;
+    }
     const ok = moved === anchor.value && vacated !== anchor.value;
 
     if (ok) {
-      if (!workingCombo) {
-        workingCombo = mods;
+      if (!workingInsertCombo) {
+        workingInsertCombo = mods;
         sendLog('info', `  插行快捷键: ${mods.join('+')}+=`);
       }
       sendLog('info', `  已在第 ${row} 行插入空行`);
       return true;
+    }
+
+    if (vacated !== anchor.value || moved !== nextBefore) {
+      sendLog('error', '插行后表格内容发生变化但无法确认结果，请检查表格');
+      return false;
     }
 
     // 还有候选就换一组再试，否则报错
@@ -563,7 +599,7 @@ async function deleteRow(page, row) {
     return true;
   }
 
-  const candidates = workingCombo ? [workingCombo] : comboCandidates();
+  const candidates = workingDeleteCombo ? [workingDeleteCombo] : deleteRowComboCandidates();
 
   for (let i = 0; i < candidates.length; i++) {
     const mods = candidates[i];
@@ -581,8 +617,8 @@ async function deleteRow(page, row) {
     // 删成功：这个位置的内容变了（被下面的行顶上来，或变空）
     const nowHere = await readCellAt(page, `${probeCol}${row}`);
     if (nowHere !== own) {
-      if (!workingCombo) {
-        workingCombo = mods;
+      if (!workingDeleteCombo) {
+        workingDeleteCombo = mods;
         sendLog('info', `  行操作快捷键: ${mods.join('+')}`);
       }
       return true;
@@ -664,16 +700,8 @@ async function deleteRowRange(page, startRow, endRow) {
   // 先试整段清内容 —— 快得多，也不依赖插删行的快捷键
   if (await clearRangeDE(page, startRow, endRow)) return true;
 
-  sendLog('warn', '整段清空未成功，退回逐行删除');
-  sendLog('info', `删除往期行: 第 ${startRow} ~ ${endRow} 行（整行）`);
-  for (let r = endRow; r >= startRow; r--) {
-    if (!await deleteRow(page, r)) {
-      sendLog('error', `  删除第 ${r} 行失败，停止`);
-      return false;
-    }
-  }
-  sendLog('info', '  往期行已清空');
-  return true;
+  sendLog('error', '清空失败，请检查表格后重试');
+  return false;
 }
 
 // ============================================================
@@ -720,10 +748,13 @@ async function clearCellContent(page, cell) {
       return false;
     }
 
+    if (!await blurInputs(page)) return false;
     await sleep(500);
     await page.keyboard.press('Delete');
-    sendLog('info', `  已清除 ${cell} 旧内容`);
     await sleep(500);
+    const content = await readCellAt(page, cell);
+    if (content !== '') return false;
+    sendLog('info', `  已清除 ${cell} 旧内容`);
     return true;
   } catch (e) {
     sendLog('warn', `  clearCell 异常: ${e.message}`);
@@ -850,6 +881,21 @@ function recordInLayout(layout, cls, fileName) {
 // ============================================================
 // 核心上传
 // ============================================================
+async function setLocalFile(page, filePath, inputId = CONFIG.selectors.tempFileId) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = await cdp.send('DOM.getDocument');
+    const { nodeId } = await cdp.send('DOM.querySelector', {
+      nodeId: root.nodeId,
+      selector: `#${inputId}`,
+    });
+    if (!nodeId) throw new Error('找不到临时文件输入框');
+    await cdp.send('DOM.setFileInputFiles', { nodeId, files: [path.resolve(filePath)] });
+  } finally {
+    await cdp.detach();
+  }
+}
+
 async function uploadOneFile(filePath, targetCell = null) {
   const core = require('./core');
   const fileName = path.basename(filePath);
@@ -886,11 +932,14 @@ async function uploadOneFile(filePath, targetCell = null) {
   }
   sendLog('info', `  目标: ${cell}`);
 
-  // 不覆盖已有内容：目标格非空且不是本文件时，停下来报警
+  // 重制文件会复用原分类和目标单元格，允许新上传替换旧附件。
   const existing = await readCellAt(page, cell);
+  if (existing === null) {
+    sendLog('error', `  无法读取 ${cell}，已停止上传`);
+    return { success: false, reason: 'cell_read_failed' };
+  }
   if (existing && !existing.includes(fileName)) {
-    sendLog('error', `  ${cell} 已有内容，为避免覆盖已跳过: ${existing.slice(0, 40)}`);
-    return { success: false, reason: 'cell_occupied' };
+    sendLog('warn', `  ${cell} 将被新文件替换: ${existing.slice(0, 40)}`);
   }
 
   let dragResult = '';
@@ -919,7 +968,7 @@ async function uploadOneFile(filePath, targetCell = null) {
       }
 
       if (targetCell) {
-        await clearCellContent(page, cell);
+        if (!await clearCellContent(page, cell)) return { success: false, reason: 'cell_clear_failed' };
         // 清除后重新确认选区（Delete 不该移动选区，但以防万一）
         if (!await navigateToCell(page, cell)) {
           if (attempt === CONFIG.maxRetries) return { success: false, reason: 'cell_nav_failed' };
@@ -979,20 +1028,7 @@ async function uploadOneFile(filePath, targetCell = null) {
         window.XMLHttpRequest = HookedXHR;
       }, fileSize);
 
-      await page.evaluate(({ tempId, filePath, fileName }) => {
-        const fs = require('fs');
-        const path = require('path');
-        const ext = path.extname(fileName).toLowerCase();
-        const mimeMap = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo', '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.flv': 'video/x-flv', '.wmv': 'video/x-ms-wmv' };
-        const mime = mimeMap[ext] || 'video/mp4';
-        const buffer = fs.readFileSync(filePath);
-        const blob = new Blob([buffer], { type: mime });
-        const file = new File([blob], fileName, { type: mime });
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        const input = document.getElementById(tempId);
-        input.files = dt.files;
-      }, { tempId: CONFIG.selectors.tempFileId, filePath, fileName });
+      await setLocalFile(page, filePath);
 
       dragResult = await page.evaluate(({ tempId, canvasSelector }) => {
         const i = document.getElementById(tempId);
@@ -1086,7 +1122,7 @@ async function uploadOneFile(filePath, targetCell = null) {
     }
   }
 
-  sendLog('error', '  验证超时 (600s)，可能上传未完成');
+  sendLog('error', '  验证超时 (1800s)，可能上传未完成');
   return { success: false, reason: 'verify_timeout' };
 }
 
@@ -1096,7 +1132,8 @@ module.exports = {
   resolveCellWithInsert, currentCellOf,
   findNameBox, readCurrentCell, navigateToCell, readCellContent, readCellAt,
   selectWholeRow, insertRowAbove, deleteRow, deleteRowRange, clearRangeDE,
-  comboCandidates,
+  comboCandidates: insertRowComboCandidates,
+  insertRowComboCandidates, deleteRowComboCandidates,
   checkCellFromPage, clearCellContent,
-  uploadOneFile,
+  setLocalFile, uploadOneFile,
 };

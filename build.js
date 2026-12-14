@@ -28,17 +28,11 @@ if (!process.argv.includes('--skip-check')) {
   }
 }
 
-const dataDir = path.join(__dirname, 'data');
 const distDir = path.join(__dirname, 'dist');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf-8'));
 
-// 补丁模式：不清理 data，完整模式：清理
-if (!isPatch) {
-  if (fs.existsSync(dataDir)) {
-    fs.rmSync(dataDir, { recursive: true, force: true });
-    console.log('清理: data/ (用户数据)');
-  }
-}
+execSync('node make-icon.js', { cwd: __dirname, stdio: 'inherit' });
+
 if (fs.existsSync(distDir)) {
   fs.rmSync(distDir, { recursive: true, force: true });
   console.log('清理: dist/ (旧构建)');
@@ -47,20 +41,17 @@ console.log('');
 
 // 打包（macOS 上交叉构建 x64，兼容 Intel Mac）
 console.log(`\n打包${isPatch ? ' app.asar' : ' app'}...`);
-const archFlag = process.platform === 'darwin' ? '--x64' : '';
+const builderFlags = isPatch ? '--dir' : process.platform === 'darwin' ? '--mac dmg zip --arm64' : '--dir';
 try {
-  execSync(`npx electron-builder --dir ${archFlag}`, {
+  execSync(`npx electron-builder ${builderFlags}`, {
     cwd: __dirname,
     stdio: 'inherit',
     env: { ...process.env, ELECTRON_MIRROR: 'https://npmmirror.com/mirrors/electron/' },
     timeout: isPatch ? 120000 : 600000,
   });
 } catch (e) {
-  // winCodeSign 报错是预期的，打包本身已完成
-  const msg = e.message || '';
-  if (!msg.includes('exit status 2') && !msg.includes('ETIMEDOUT')) {
-    console.error('打包失败:', msg);
-  }
+  console.error('打包失败:', e.message);
+  process.exit(1);
 }
 
 // 补丁模式：提取 app.asar 到 patch/ 目录
@@ -83,7 +74,7 @@ if (isPatch) {
     if (asarSrc) break;
   }
 
-  if (!fs.existsSync(asarSrc)) {
+  if (!asarSrc || !fs.existsSync(asarSrc)) {
     console.error(`\n错误: 找不到 ${asarSrc}`);
     console.error('打包可能未完成，请检查上方的输出');
     process.exit(1);

@@ -1,104 +1,29 @@
 name: Build macOS
-
 on:
-  push:
-    branches: [master, main]
   workflow_dispatch:
-
+  push:
+    branches: [main]
+  pull_request:
 permissions:
-  contents: write
-
+  contents: read
 jobs:
   build:
-    # arm64 runner 交叉构建 x64 版本（Electron 无需编译，可直接产出 x64）
     runs-on: macos-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
       - name: Install dependencies
-        run: npm install
-
-      - name: Build macOS app
+        run: npm ci
+      - name: Check and build Apple Silicon app
         run: npm run build
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-
-      - name: Build Patch
-        run: node build.js --patch
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-
-      - name: Package
-        run: |
-          DIST="../auto_upload_app_v1.5_dist"
-          # 找到构建输出目录 (mac 或 mac-arm64)
-          MAC_DIR=$(ls -d $DIST/mac* 2>/dev/null | head -1)
-          echo "Found: $MAC_DIR"
-          ls -la "$MAC_DIR"/
-
-          # 重命名 Electron.app → 飞书自动上传.app
-          if [ -d "$MAC_DIR/飞书自动上传.app" ]; then
-            APP="$MAC_DIR/飞书自动上传.app"
-          elif [ -d "$MAC_DIR/Electron.app" ]; then
-            mv "$MAC_DIR/Electron.app" "$MAC_DIR/飞书自动上传.app"
-            APP="$MAC_DIR/飞书自动上传.app"
-          fi
-          echo "App: $APP"
-
-          # 移除隔离标记 + ad-hoc 签名（避免 "已损坏" 提示）
-          xattr -cr "$APP" 2>/dev/null || true
-          codesign --force --deep -s - "$APP"
-          echo "已签名: $APP"
-
-          # 复制首次使用脚本（备用）
-          cp "$GITHUB_WORKSPACE/首次使用.command" "$MAC_DIR/"
-          chmod +x "$MAC_DIR/首次使用.command"
-
-          # ditto 打包（保留 symlink 和签名元数据，避免 zip 损坏 .app）
-          PKG_DIR="/tmp/飞书自动上传-mac-x64"
-          rm -rf "$PKG_DIR"
-          mkdir -p "$PKG_DIR"
-          cp -R "$MAC_DIR/飞书自动上传.app" "$PKG_DIR/"
-          cp "$MAC_DIR/首次使用.command" "$PKG_DIR/"
-          ditto -ck --sequesterRsrc --keepParent "$PKG_DIR" "$GITHUB_WORKSPACE/飞书自动上传-mac-x64-Intel.zip"
-
-          # 验证：解压后签名是否完整
-          mkdir -p /tmp/verify
-          ditto -xk "$GITHUB_WORKSPACE/飞书自动上传-mac-x64-Intel.zip" /tmp/verify
-          codesign --verify --deep --strict "/tmp/verify/飞书自动上传-mac-x64/飞书自动上传.app" 2>&1 && echo "签名验证通过" || echo "签名验证未通过（ad-hoc 签名是预期的）"
-          rm -rf /tmp/verify "$PKG_DIR"
-
-      - name: Package Patch
-        run: |
-          # patch/ 打包成 zip 方便下载
-          PATCH_DIR="$GITHUB_WORKSPACE/patch"
-          if [ -d "$PATCH_DIR" ]; then
-            ditto -ck --sequesterRsrc --keepParent "$PATCH_DIR" "$GITHUB_WORKSPACE/patch-mac-x64.zip"
-            echo "补丁已打包: patch-mac-x64.zip"
-          else
-            echo "警告: patch/ 目录不存在"
-          fi
-
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: 飞书自动上传-mac-x64-Intel
+          name: macos-apple-silicon
           path: |
-            飞书自动上传-mac-x64-Intel.zip
-            patch-mac-x64.zip
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ github.run_number }}
-          name: "v1.5.${{ github.run_number }} (Intel x64)"
-          files: |
-            飞书自动上传-mac-x64-Intel.zip
-            patch-mac-x64.zip
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error

@@ -4,10 +4,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
-  // 激活
-  activate: (code) => ipcRenderer.invoke('activate', code),
-  isActivated: () => ipcRenderer.invoke('is-activated'),
-
   // 配置
   getConfig: () => ipcRenderer.invoke('get-config'),
   saveConfig: (cfg) => ipcRenderer.invoke('save-config', cfg),

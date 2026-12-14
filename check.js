@@ -80,19 +80,25 @@ asPlatform('win32', 'C:\\x.exe', () => {
     c, v => v.length === 1 && v[0].join('+') === 'Control+Alt');
 });
 asPlatform('darwin', '/x', () => {
-  const c = upload.comboCandidates();
-  check('macOS → 候选以 Meta+Alt 开头',
-    c, v => v.length > 1 && v[0].join('+') === 'Meta+Alt');
+  const insert = upload.insertRowComboCandidates();
+  const remove = upload.deleteRowComboCandidates();
+  check('macOS → 插入行使用 Control+Shift',
+    insert, v => v.length === 1 && v[0].join('+') === 'Control+Shift');
+  check('macOS → 删除行使用 Meta+Alt',
+    remove, v => v.length === 1 && v[0].join('+') === 'Meta+Alt');
 });
 
 console.log('\n=== 文件名分类（两平台共用，回归保护）===');
 const cases = [
-  ['1110-LM-山东-决胜新中考-【AI前贴】【AI混剪】3.mp4', '混剪', '3', 'D'],
-  ['1110-LM-山东-决胜新中考【B】【混剪】【AI前贴】啥价-向小娅.mp4', '普通', 'B', 'D'],
-  ['1110-LM-浙江首考-【A】【二剪】备忘录大字报-张成成.mp4', '普通', 'A', 'D'],
-  ['1110-LM-浙江首考视频号-【A】【二剪】备忘录大字报-张成成.mp4', '普通', 'A', 'E'],
-  ['（修改1）1110-ZKY-朱博士99视频号【A】【课】【ai口播】不要问-黄妍.mp4', '修改', 'A', 'E'],
-  ['1109-gzd-IP春春【A】【通投】原谅-a.mp4', '普通', 'A', 'D'],
+  ['1110-LM-示例部门-【AI前贴】【AI混剪】3.mp4', '混剪', '3', 'D'],
+  ['1110-LM-示例部门【B】【混剪】【AI前贴】啥价-示例作者.mp4', '普通', 'B', 'D'],
+  ['1110-LM-示例部门-【A】【二剪】备忘录大字报-张成成.mp4', '普通', 'A', 'D'],
+  ['1110-LM-示例部门视频号-【A】【二剪】备忘录大字报-张成成.mp4', '普通', 'A', 'E'],
+  ['（修改1）1110-ZKY-示例账号99视频号【A】【课】【ai口播】不要问-示例作者.mp4', '修改', 'A', 'E'],
+  ['1109-abc-IP示例账号【A】【通投】原谅-a.mp4', '普通', 'A', 'D'],
+  ['（修改1）1204abc-示例部门【A】【AI口播-真】【期末】努力程度-示例作者.mp4', '修改', 'A', 'D'],
+  ['（修改1）1204-abc-示例部门【A】【AI口播-真】【期末】努力程度-示例作者.mp4', '修改', 'A', 'D'],
+  ['1205-abc-IP示例账号【A-通投-信息差】【AI口播】中考-降分-示例作者.mp4', '普通', 'A', 'D'],
 ];
 for (const [name, block, variant, col] of cases) {
   const c = upload.classifyFile(name);
@@ -101,23 +107,30 @@ for (const [name, block, variant, col] of cases) {
 }
 
 // 无平台版与视频号版必须同组同版本、不同列 —— 这样才会并排在同一行
-const a = upload.classifyFile('1110-LM-浙江首考-【A】【二剪】备忘录大字报-张成成.mp4');
-const b = upload.classifyFile('1110-LM-浙江首考视频号-【A】【二剪】备忘录大字报-张成成.mp4');
+const a = upload.classifyFile('1110-LM-示例部门-【A】【二剪】备忘录大字报-张成成.mp4');
+const b = upload.classifyFile('1110-LM-示例部门视频号-【A】【二剪】备忘录大字报-张成成.mp4');
 check('D 列版与 E 列版并排同一行',
   `${a.groupKey}|${a.variant}|${a.block}` === `${b.groupKey}|${b.variant}|${b.block}` && a.col !== b.col,
   true);
+const prefixCompact = upload.classifyFile('（修改1）1204abc-示例部门【A】【AI口播-真】【期末】努力程度-示例作者.mp4');
+const prefixDashed = upload.classifyFile('（修改1）1204-abc-示例部门【A】【AI口播-真】【期末】努力程度-示例作者.mp4');
+check('1204abc 与 1204-abc 两种前缀归入同一账号关键词',
+  prefixCompact.groupKey === prefixDashed.groupKey, true);
+const hyphenTheme = upload.classifyFile('1205-abc-IP示例账号【A-通投-信息差】【AI口播】中考-降分-示例作者.mp4');
+check('标签内含 A 版本、主题保留连字符并剥离署名',
+  hyphenTheme && `${hyphenTheme.variant}|${hyphenTheme.theme}`, 'A|中考-降分');
 
 console.log('\n=== 版式行号 ===');
 // 新块插在中间时要插 2 行（内容行 + 块间分隔空行）
 {
   const L = upload.emptyLayout();
-  for (const f of ['1109-gzd-IP甲【A】【通投】主题-x.mp4', '1109-gzd-IP甲混剪1.mp4']) {
+  for (const f of ['1109-abc-IP甲【A】【通投】主题-x.mp4', '1109-abc-IP甲混剪1.mp4']) {
     const c = upload.classifyFile(f);
     upload.registerInLayout(L, c);
     upload.recordInLayout(L, c, f);
   }
   const before = upload.computeRows(L);
-  const c = upload.classifyFile('1109-gzd-（修改）IP甲【A】【通投】别的-y.mp4');
+  const c = upload.classifyFile('1109-abc-（修改）IP甲【A】【通投】别的-y.mp4');
   const { key } = upload.registerInLayout(L, c);
   const after = upload.computeRows(L);
   check('新块插中间 → 行数增量为 2',

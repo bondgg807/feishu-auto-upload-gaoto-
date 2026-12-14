@@ -18,26 +18,59 @@ const { uploadOneFile, deleteRowRange, classifyFile, currentCellOf, computeRows 
 // 文件被重新导出（修改时间变化）或重启监控后重新计数。
 const MAX_UPLOAD_ATTEMPTS = 3;
 
+function replaceExistingFile(sourcePath, targetPath) {
+  if (path.resolve(sourcePath) === path.resolve(targetPath)) return;
+  if (!fs.existsSync(targetPath)) {
+    fs.renameSync(sourcePath, targetPath);
+    return;
+  }
+
+  const backupPath = `${targetPath}.replace-backup-${process.pid}-${Date.now()}`;
+  fs.renameSync(targetPath, backupPath);
+  try {
+    fs.renameSync(sourcePath, targetPath);
+  } catch (error) {
+    try { fs.renameSync(backupPath, targetPath); }
+    catch (restoreError) {
+      error.message += ` (旧文件备份在 ${backupPath}，恢复失败: ${restoreError.message})`;
+    }
+    throw error;
+  }
+
+  try { fs.unlinkSync(backupPath); }
+  catch (error) { sendLog('warn', `旧版本备份未能清理: ${path.basename(backupPath)} (${error.message})`); }
+}
+
 // ============================================================
 // 文件重命名
 // ============================================================
-function renameIfNeeded(filePath, datePrefix) {
+function needsRename(filePath, datePrefix) {
+  const baseName = path.basename(filePath);
+  return !/^\d{4}-[^-]+-/.test(baseName) && !baseName.startsWith(datePrefix + '-') && !/修改|迭代|修复/.test(baseName);
+}
+
+async function renameIfNeeded(filePath, datePrefix) {
   const core = require('./core');
   const dirName = path.dirname(filePath);
   const baseName = path.basename(filePath);
 
-  if (/^\d{4}-[^-]+-/.test(baseName)) return filePath;
-  if (baseName.startsWith(datePrefix + '-')) return filePath;
-  if (/修改|迭代|修复/.test(baseName)) return filePath;
+  if (!needsRename(filePath, datePrefix)) return filePath;
 
-  const userName = (core.config && core.config.userName) || 'gzd';
+  const userName = (core.config && core.config.userName) || '';
+  if (!userName) {
+    sendLog('error', '请先在设置中填写用户名');
+    return null;
+  }
   const newName = `${datePrefix}-${userName}-${baseName}`;
   const newPath = path.join(dirName, newName);
 
   for (let retry = 0; retry < 5; retry++) {
     try {
-      fs.renameSync(filePath, newPath);
-      sendLog('info', `  重命名: ${baseName} → ${newName}`);
+      const replacing = fs.existsSync(newPath);
+      replaceExistingFile(filePath, newPath);
+      sendLog(replacing ? 'warn' : 'info', replacing
+        ? `  重命名并替换旧文件: ${baseName} → ${newName}`
+        : `  重命名: ${baseName} → ${newName}`);
       return newPath;
     } catch (e) {
       if (e.code === 'ENOENT') {
@@ -46,8 +79,7 @@ function renameIfNeeded(filePath, datePrefix) {
       }
       if (e.code === 'EBUSY' && retry < 4) {
         sendLog('warn', `  重命名被锁，等待重试... (${retry + 1}/5)`);
-        const end = Date.now() + 3000;
-        while (Date.now() < end) { /* wait */ }
+        await sleep(3000);
       } else {
         sendLog('error', `  重命名失败: ${e.message}`);
         return filePath;
@@ -60,30 +92,35 @@ function renameIfNeeded(filePath, datePrefix) {
 // ============================================================
 // 文件稳定性检测
 // ============================================================
-async function waitForStable(filePath, maxWaitMs = 15000) {
+async function waitForStable(filePath, maxWaitMs = 60000) {
   const core = require('./core');
   const checkInterval = 1000;
   let lastSize = -1;
+  let lastMtime = -1;
+  let lastIdentity = '';
   let stableCount = 0;
-  const requiredStable = 3;
+  const requiredStable = 10;
 
   for (let elapsed = 0; elapsed < maxWaitMs; elapsed += checkInterval) {
     if (core.stopRequested) return false;
     await sleep(checkInterval);
     try {
       const stat = fs.statSync(filePath);
-      if (stat.size === lastSize && stat.size > 0) {
+      const identity = `${stat.dev}:${stat.ino}:${stat.ctimeMs}`;
+      if (stat.size === lastSize && stat.mtimeMs === lastMtime && identity === lastIdentity && stat.size > 0) {
         stableCount++;
         if (stableCount >= requiredStable) return true;
       } else {
         stableCount = 0;
         lastSize = stat.size;
+        lastMtime = stat.mtimeMs;
+        lastIdentity = identity;
       }
     } catch (_) {
       stableCount = 0;
     }
   }
-  return true;
+  return false;
 }
 
 // ============================================================
@@ -96,7 +133,7 @@ function findVideoFiles(dir) {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        results.push(...findVideoFiles(full));
+        if (!/^\.__jianying_export_temp_folder_/i.test(entry.name)) results.push(...findVideoFiles(full));
       } else if (entry.isFile() && isVideoFile(full)) {
         if (isUuidTempFile(full)) continue;
         results.push(full);
@@ -104,6 +141,36 @@ function findVideoFiles(dir) {
     }
   } catch (_) {}
   return results;
+}
+
+// 把旧版误记为“无版本”的整行改成正确版本，只有两列都属于同一版本且行号不变时才迁移。
+function migrateLegacyVariant(state, cls, filePath) {
+  const group = state.layout?.[cls.block]?.groups?.[cls.groupKey];
+  const legacy = group?.variants?.[''];
+  if (!legacy || group.variants[cls.variant] || legacy[cls.col] !== path.basename(filePath)) return false;
+  const names = [legacy.D, legacy.E].filter(Boolean);
+  if (!names.every(name => {
+    const parsed = classifyFile(name);
+    return parsed && parsed.block === cls.block && parsed.groupKey === cls.groupKey && parsed.variant === cls.variant;
+  })) return false;
+  const oldRows = computeRows(state.layout).rows;
+  group.variants[cls.variant] = legacy;
+  delete group.variants[''];
+  group.order[group.order.indexOf('')] = cls.variant;
+  const newRows = computeRows(state.layout).rows;
+  const oldKey = `${cls.block}|${cls.groupKey}|`;
+  const newKey = `${cls.block}|${cls.groupKey}|${cls.variant}`;
+  if (oldRows.get(oldKey) !== newRows.get(newKey)) {
+    group.variants[''] = legacy;
+    delete group.variants[cls.variant];
+    group.order[group.order.indexOf(cls.variant)] = '';
+    return false;
+  }
+  for (const [file, record] of Object.entries(state.processedFiles || {})) {
+    if (names.includes(path.basename(file)) && record.block === cls.block && (record.variant || '') === '') record.variant = cls.variant;
+  }
+  saveState(state);
+  return true;
 }
 
 // ============================================================
@@ -170,10 +237,12 @@ async function monitorLoop() {
         if (core.config && core.config.clearPreviousRows && prevUsedRows > 1) {
           try {
             const page = core.playwrightCtx.page;
-            if (page) await deleteRowRange(page, 2, prevUsedRows);
-            else sendLog('warn', '浏览器未就绪，跳过往期行清理');
+            if (!page || !await deleteRowRange(page, 2, prevUsedRows)) throw new Error('往期内容清理失败');
           } catch (e) {
-            sendLog('warn', `清除往期行失败: ${e.message}`);
+            sendLog('error', `清除往期行失败，监控已停止: ${e.message}`);
+            core.stopRequested = true;
+            core.monitoring = false;
+            break;
           }
         }
 
@@ -189,27 +258,36 @@ async function monitorLoop() {
       if (fs.existsSync(todayDir)) {
         const datePrefix = getDatePrefix();
         const files = findVideoFiles(todayDir);
+        const handledPaths = new Set();
 
         for (const filePath of files) {
           if (core.stopRequested) break;
+          if (handledPaths.has(filePath)) continue;
 
           let pendingAttempts = 0;   // 这个文件此前已失败几次（见下面的重试上限）
 
-          let actualPath = renameIfNeeded(filePath, datePrefix);
+          // 导出源文件必须先稳定，才能重命名或替换已有成品。
+          const renaming = needsRename(filePath, datePrefix);
+          if (renaming && !await waitForStable(filePath)) {
+            if (!core.stopRequested) sendLog('warn', `文件仍在写入，稍后重试: ${path.basename(filePath)}`);
+            continue;
+          }
+          let actualPath = await renameIfNeeded(filePath, datePrefix);
           if (actualPath === null) continue;
+          handledPaths.add(actualPath);
           const normPath = actualPath.replace(/\\/g, '/');
 
           if (core.state.processedFiles[normPath]) {
             const rec = core.state.processedFiles[normPath];
             if (rec.skipped) {
               // 分类失败是文件名的问题，重试多少次都一样
-              if (rec.reason === 'classify_failed') continue;
+              if (rec.reason === 'classify_failed' && !renaming) continue;
 
               // 其他失败允许重试（可能是浏览器临时断连这类），但要有上限。
               // 早先无条件删记录重试，遇到「格子被占用」这种持续性失败会
               // 每轮扫描重试一次、永不停止 —— 日志被刷满，真问题埋在里面看不见。
               const tries = rec.attempts || 0;
-              if (tries >= MAX_UPLOAD_ATTEMPTS) {
+              if (tries >= MAX_UPLOAD_ATTEMPTS && !renaming) {
                 let mt = null;
                 try { mt = fs.statSync(actualPath).mtimeMs; } catch (_) {}
                 // 文件被重新导出（修改时间变了）才给新的机会
@@ -232,22 +310,30 @@ async function monitorLoop() {
               try {
                 const mtime = fs.statSync(actualPath).mtimeMs;
                 const lastSeen = core.seen[actualPath];
-                core.seen[actualPath] = mtime;
-                if (lastSeen && mtime > lastSeen) {
+                if (renaming || (lastSeen && mtime !== lastSeen)) {
                   sendLog('found', `文件更新: ${path.basename(actualPath)}`);
                   if (core.stopRequested) break;
+                  if (!await waitForStable(actualPath)) continue;
+                  const uploadMtime = fs.statSync(actualPath).mtimeMs;
                   // 按结构现算目标格，不用存档里的地址 —— 插行会让行号下移，
                   // 存下来的绝对地址会过期，拿它重传就会传错格子
                   const cls = classifyFile(actualPath);
+                  const oldRecord = core.state.processedFiles[normPath];
+                  const versionChanged = cls && (oldRecord.variant || '') !== (cls.variant || '');
+                  if (versionChanged && migrateLegacyVariant(core.state, cls, actualPath)) {
+                    sendLog('info', `已修正旧版本记录: ${path.basename(actualPath)}`);
+                  }
                   const liveCell = cls ? currentCellOf(core.state, cls) : null;
-                  const prevCell = liveCell || core.state.processedFiles[normPath].cell;
+                  // 旧记录可能是 A、B 误共用的一格；找不到正确版本时分配新行，不能回退旧格。
+                  const prevCell = liveCell || (versionChanged ? null : oldRecord.cell);
                   const result = await uploadOneFile(actualPath, prevCell);
                   if (result.success) {
                     core.state.processedFiles[normPath] = {
                       block: result.cls.block, theme: result.cls.theme,
                       variant: result.cls.variant, platform: result.cls.platform,
-                      cell: result.cell, uploadedAt: new Date().toISOString(),
+                      cell: result.cell, uploadedAt: new Date().toISOString(), mtimeAtUpload: uploadMtime,
                     };
+                    core.seen[actualPath] = uploadMtime;
                     saveState(core.state);
                   }
                 }
@@ -259,10 +345,22 @@ async function monitorLoop() {
           const todayCount = Object.values(core.state.processedFiles).filter(r => !r.skipped).length + 1;
           sendLog('found', `发现 (第 ${todayCount} 个): ${path.basename(actualPath)}`);
           sendFloatStatus('running', `上传中 (${todayCount})`);
-          await waitForStable(actualPath);
+          const stable = await waitForStable(actualPath);
           if (core.stopRequested) break;
+          if (!stable) {
+            sendLog('warn', `文件仍在写入，稍后重试: ${path.basename(actualPath)}`);
+            continue;
+          }
 
+          let uploadMtime;
+          try { uploadMtime = fs.statSync(actualPath).mtimeMs; } catch (_) { continue; }
           const result = await uploadOneFile(actualPath);
+          if (result.reason === 'row_alloc_failed') {
+            sendLog('error', '表格插行未能确认，监控已停止。请检查表格行位置后再重试');
+            core.stopRequested = true;
+            core.monitoring = false;
+            break;
+          }
           if (result.success) {
             core.state.processedFiles[normPath] = {
               block: result.cls.block,
@@ -271,6 +369,7 @@ async function monitorLoop() {
               platform: result.cls.platform,
               cell: result.cell,
               uploadedAt: new Date().toISOString(),
+              mtimeAtUpload: uploadMtime,
             };
             // 记录表格已用到第几行，供跨天删行用
             const rowNum = parseInt(String(result.cell).replace(/^[A-Z]+/, ''), 10);
@@ -290,7 +389,7 @@ async function monitorLoop() {
           }
           pendingAttempts = 0;
 
-          try { core.seen[actualPath] = fs.statSync(actualPath).mtimeMs; } catch (_) {}
+          if (result.success) core.seen[actualPath] = uploadMtime;
         }
       }
     } catch (e) {
@@ -324,4 +423,4 @@ async function monitorLoop() {
   sendStatus(false);
 }
 
-module.exports = { renameIfNeeded, waitForStable, findVideoFiles, monitorLoop };
+module.exports = { renameIfNeeded, replaceExistingFile, waitForStable, findVideoFiles, migrateLegacyVariant, monitorLoop };

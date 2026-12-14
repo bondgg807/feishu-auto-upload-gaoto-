@@ -13,6 +13,7 @@ icon_256_backup.png
 
 # 补丁产物（每次构建重新生成）
 patch/
+build/icon.iconset/
 
 # 系统杂物
 .DS_Store

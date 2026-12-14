@@ -9,34 +9,6 @@
 <!-- 视觉档位由 app.js 从配置读出后写到 body 上：v-low / v-mid / v-max -->
 <body class="v-mid">
 
-  <!-- ============ 激活弹窗（固定 MID 风格）============ -->
-  <div id="activationModal" class="modal hidden">
-    <div class="dlgwrap">
-      <div class="dlg">
-        <div class="dh">
-          <span class="pr">&gt;_</span>
-          <h2>ACTIVATION REQUIRED</h2>
-          <span class="esc">需要激活</span>
-        </div>
-        <div class="dbody">
-          <div class="hint">请输入激活码（由管理员提供）。<br>激活后本机长期有效，无需重复输入。</div>
-          <div class="fld">
-            <span class="lb">激活码</span>
-            <div class="iline">
-              <span class="cp">&gt;</span>
-              <input type="text" id="activationInput" class="keyin"
-                     placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19" autofocus>
-            </div>
-            <div id="activationError" class="err hidden"></div>
-          </div>
-        </div>
-        <div class="dfoot">
-          <button id="activationBtn" class="db main">ACTIVATE</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- ============ 首次使用（固定 MID 风格）============ -->
   <div id="firstRunModal" class="modal hidden">
     <div class="dlgwrap">

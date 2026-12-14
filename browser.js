@@ -187,7 +187,7 @@ async function ensureBrowser() {
   sendLog('info', '加载飞书表格...');
 
   tableView = new WebContentsView({
-    webPreferences: { contextIsolation: false, nodeIntegration: true },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   core.mainWindow.contentView.addChildView(tableView);
   // 初始 bounds：先用 onWindowResize 的同一套算法摆一个大致位置，
@@ -195,6 +195,7 @@ async function ensureBrowser() {
   onWindowResize();
   setTimeout(updateTableViewBounds, 600);
   setTimeout(updateTableViewBounds, 1800);
+  core.mainWindow.removeListener('resize', onWindowResize);
   core.mainWindow.on('resize', onWindowResize);
   tableView.webContents.loadURL(tbl.tableUrl);
   await sleep(3000);

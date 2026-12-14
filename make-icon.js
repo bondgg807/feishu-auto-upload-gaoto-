@@ -13,11 +13,11 @@ const zlib = require('zlib');
 
 const SIZE = 1024;
 
-// 箭头多边形（和 main.js 的 makeIcon 保持一致）
+// 菜单栏闪电的轮廓，使用与程序图标相同的比例。
 function pointInArrow(px, py) {
   const verts = [
-    [0.00, -0.72], [-0.54, 0.08], [-0.20, 0.08], [-0.20, 0.48],
-    [0.20, 0.48], [0.20, 0.08], [0.54, 0.08],
+    [0.18, -0.93], [-0.44, 0.06], [-0.04, 0.06],
+    [-0.24, 0.93], [0.50, -0.22], [0.10, -0.22],
   ];
   let inside = false;
   for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
@@ -32,7 +32,7 @@ function renderRGBA(size) {
   const cx = (size - 1) / 2, cy = (size - 1) / 2;
   const R = size / 2 - size * 0.02;
   const innerR = R - size * 0.012;
-  const green = { r: 34, g: 197, b: 94 }, white = { r: 255, g: 255, b: 255 };
+  const green = { r: 9, g: 20, b: 16 }, white = { r: 60, g: 220, b: 110 };
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {

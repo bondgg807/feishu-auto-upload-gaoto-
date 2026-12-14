@@ -25,11 +25,6 @@ const $tableMount = $('tableMount');
 const $app = $('app');
 const $rain = $('rain');
 
-const $activationModal = $('activationModal');
-const $activationInput = $('activationInput');
-const $activationError = $('activationError');
-const $activationBtn = $('activationBtn');
-
 const $firstRunModal = $('firstRunModal');
 const $nameInput = $('nameInput');
 const $nameError = $('nameError');
@@ -379,10 +374,14 @@ $nameConfirmBtn.addEventListener('click', async () => {
   else $productDirError.classList.add('hidden');
   if (!ok) return;
 
-  await window.api.saveConfig({
+  const saved = await window.api.saveConfig({
     userName: name, tableUrl: url, productDir, rawDir: rawDir || '',
-    firstRun: false, activated: true, visualLevel, rainEnabled,
+    firstRun: false, visualLevel, rainEnabled,
   });
+  if (!saved) {
+    addLog('error', '配置保存失败，请检查数据目录权限');
+    return;
+  }
   $firstRunModal.classList.add('hidden');
   addLog('info', `欢迎，${name}，表格已关联`);
   addLog('info', `成品目录: ${productDir}`);
@@ -403,43 +402,6 @@ $productDirBrowseBtn.addEventListener('click', () => browseDir($productDirInput)
 $rawDirBrowseBtn.addEventListener('click', () => browseDir($rawDirInput));
 $settingsProductDirBrowseBtn.addEventListener('click', () => browseDir($settingsProductDirInput));
 $settingsRawDirBrowseBtn.addEventListener('click', () => browseDir($settingsRawDirInput));
-
-// ============================================================
-// 激活
-// ============================================================
-$activationBtn.addEventListener('click', async () => {
-  const code = $activationInput.value.trim();
-  if (!code) {
-    $activationError.textContent = '▲ 请输入激活码';
-    $activationError.classList.remove('hidden');
-    return;
-  }
-  $activationBtn.disabled = true;
-  $activationBtn.textContent = 'VERIFYING';
-  try {
-    const r = await window.api.activate(code);
-    if (r.valid) {
-      const cfg = (await window.api.getConfig()) || {};
-      cfg.activated = true;
-      await window.api.saveConfig(cfg);
-      $activationModal.classList.add('hidden');
-      $firstRunModal.classList.remove('hidden');
-      setTimeout(() => $nameInput.focus(), 100);
-    } else {
-      $activationError.textContent = '▲ ' + (r.reason || '激活码无效');
-      $activationError.classList.remove('hidden');
-    }
-  } catch (_) {
-    $activationError.textContent = '▲ 验证失败，请重试';
-    $activationError.classList.remove('hidden');
-  }
-  $activationBtn.disabled = false;
-  $activationBtn.textContent = 'ACTIVATE';
-});
-
-$activationInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $activationBtn.click();
-});
 
 // ESC 关设置
 document.addEventListener('keydown', (e) => {
@@ -506,12 +468,6 @@ async function init() {
       addLog('warn', '请把「飞书自动上传.app」拖到「应用程序」文件夹后再打开，');
       addLog('warn', '或先双击解压目录里的「首次使用.command」');
     }
-    return;
-  }
-
-  if (!cfg || !cfg.activated) {
-    $activationModal.classList.remove('hidden');
-    setTimeout(() => $activationInput.focus(), 100);
     return;
   }
 

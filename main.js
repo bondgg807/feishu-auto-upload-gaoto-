@@ -34,6 +34,7 @@ if (!gotTheLock) {
 // CDP 端口
 app.commandLine.appendSwitch('remote-debugging-port', '9222');
 core.setApp(app);
+let dataDirError = null;
 
 // 全局异常记录到 data 目录，方便远程排障
 process.on('uncaughtException', (err) => {
@@ -42,84 +43,6 @@ process.on('uncaughtException', (err) => {
       `[${new Date().toISOString()}] ${err && err.stack || err}\n`);
   } catch (_) {}
 });
-
-// ============================================================
-// 激活码校验
-// ============================================================
-const ACTIVATION_HASHES = [
-  "70f66f068b169d6f31abb56571968dcac1e920ae9fa7306e3511110a9533d64d",
-  "5a2d7b47475b466ba8973547f661bf6c3869e12cc9037df6523c25730673068b",
-  "a16fe2b37727867c31ae3c5213f9d8784b8c3e1eb734015739d8bc43d6be078b",
-  "cef2059460fcab4d4b929c0da3d3ff90509cf078b712965ddbd5ade245dd7502",
-  "94709d80b0c01201a8e085a758d4e87e61a91e08d43384b2948368deeaf450be",
-  "d7e0b18d9c9f45559d485cf5b6af3d38b89385140dfb3a608c75f33b6adcfd19",
-  "a192aa40af8db87c6a0e15f0f1f8662a50b36fc8e09d401a828d9d0375c94d9f",
-  "b9ea641a38ae96e081b83c1a6029f119b55b7938cf8c6b211f1252035618ca69",
-  "d4bd650014e0f936d216254957fc175edcaeadfef23d071972f2e580f855263d",
-  "73cddd69376c6da48386c3976fef0a902a73dfe0f9fe7af47d4ea5149c23db25",
-  "b08de543620923fd85af8a43f20242f7951381b9ab27f224a4e8ace36f26452a",
-  "cd19d926725ff67c0492577e90a4fa54332f1fe6cfa3c85dd354c534c298954b",
-  "ce059c6719f9d1d08ee255b9788dba42f48c850a99e94dfc28b20bfb8d55be80",
-  "9501e797b404e3f6c5a2d238caee958dc96e28f264a01f3b31136eb634130acf",
-  "3a5ca963d183d2c26812b3cdcd488abc3ada55a841e0fff77263db696b9a4d05",
-  "3f698a1159f20a5b0e8bb1a4526c1bc0b5417791a27c0fa75ea1bc6d59a69d5b",
-  "5adc9c417b1d6daea34f1d8e86e98c47797fc4cde0826c769436e287e58b7bfb",
-  "3b7fce5de2e2cca703a888d0413d13a02a83cf56603b44e6fe010b26991482ec",
-  "7d205a33122967c634dc025c54667000d7d31463611b001dff2f4a89145dcf4d",
-  "16cae25e4989b3359b0294f2d541a77b67c01240f3791cf2aa0e0dc5cd1223cf",
-  "a236b2cf904648c1f2c174f31f981514a88f06257f22eb0967cdd2ad2fcaaf94",
-  "bb3aa0d0825af277bfd057d35b2b92b1c351451caac7505b210a54833aa9339b",
-  "700cbca8c8dd712218e804eeee7cf033f8a3accfc9e2389fcf8ad450b497edbb",
-  "d792b3af434a7313efe4d3fb6fc667838da5ffb0087ef9a27e8376096196207f",
-  "e7bcf228b8c40b129da7428dc3e423afab713f32b124b5b8bac640e15a272d27",
-  "ecfe024ef1afb144eeee5bd7e4e15911d4a4195cea5a0e54c08d98d16f36116b",
-  "7ea7edbdc179c94fde2456c2058886c0dce42c37fda68ad811632b6c109c9705",
-  "8321257a5ea9a31d80350e0a30d684c4e38a50b2a40505ac5840721868f6433e",
-  "3ab7d26043a1b826e9540b1ebec7f0d754b06c48564e24150bff7d0f8dd7f95e",
-  "97db7ec7520c595e5f121e3c2ef2bb99292666422ad9f2644bf9fb510a6b423a"
-];
-
-let usedActivations = [];
-
-// 数据目录不可写时记下原因，界面启动后弹给用户看
-let dataDirError = null;
-
-function loadUsedActivations() {
-  try {
-    const f = path.join(core.CONFIG.dataDir, 'activations.json');
-    if (fs.existsSync(f)) {
-      usedActivations = JSON.parse(fs.readFileSync(f, 'utf-8'));
-    }
-  } catch (_) { usedActivations = []; }
-}
-
-function saveUsedActivations() {
-  try {
-    if (!fs.existsSync(core.CONFIG.dataDir)) fs.mkdirSync(core.CONFIG.dataDir, { recursive: true });
-    fs.writeFileSync(path.join(core.CONFIG.dataDir, 'activations.json'), JSON.stringify(usedActivations, null, 2), 'utf-8');
-  } catch (_) {}
-}
-
-function validateActivationCode(code) {
-  const clean = code.replace(/\s/g, '').toUpperCase();
-  const hash = crypto.createHash('sha256').update(clean).digest('hex');
-  const idx = ACTIVATION_HASHES.indexOf(hash);
-  if (idx === -1) return { valid: false, reason: '激活码无效' };
-  const usedIdx = usedActivations.findIndex(u => u.idx === idx);
-  if (usedIdx !== -1) {
-    return { valid: true, idx, alreadyUsed: true };
-  }
-  return { valid: true, idx, alreadyUsed: false };
-}
-
-function markActivationUsed(idx, userName) {
-  usedActivations.push({ idx, userName, activatedAt: new Date().toISOString() });
-  saveUsedActivations();
-}
-
-function isActivated() {
-  return core.config && core.config.activated === true;
-}
 
 // ============================================================
 // 图标生成
@@ -182,20 +105,109 @@ function makeMultiSizeIcon(sizes) {
   return icon;
 }
 
+function makeTrayStatusIcon(status, progress = 0, pulse = 1) {
+  const colors = { stopped: [255, 255, 255], running: [255, 255, 255], uploading: [60, 220, 110], error: [255, 75, 75] };
+  const c = colors[status] || colors.stopped;
+  const pct = status === 'uploading' ? Math.max(0, Math.min(100, progress)) / 100 : 1;
+  const render = (size) => {
+    const ss = 4, n = size * ss, hi = Buffer.alloc(n * n * 4, 0);
+    const put = (x, y, color, alpha = 1) => {
+      if (x < 0 || y < 0 || x >= n || y >= n) return;
+      const i = (y * n + x) * 4;
+      hi[i] = color[0]; hi[i + 1] = color[1]; hi[i + 2] = color[2]; hi[i + 3] = Math.round(255 * alpha);
+    };
+    const bolt = [
+      [n*.59, n*.035], [n*.28, n*.53], [n*.48, n*.53],
+      [n*.38, n*.965], [n*.75, n*.39], [n*.55, n*.39],
+    ];
+    const top = n * .035, bottom = n * .965;
+    const track = [255, 255, 255];
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      let inside = false;
+      for (let i = 0, j = bolt.length - 1; i < bolt.length; j = i++) {
+        const [xi, yi] = bolt[i], [xj, yj] = bolt[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+      }
+      if (!inside) continue;
+      if (status !== 'uploading') {
+        put(x, y, c);
+        continue;
+      }
+      const wave = Math.sin((x / n) * Math.PI * 4) * n * .018;
+      const waterline = bottom - pct * (bottom - top) + wave;
+      const fill = Math.max(0.72, 0.86 + 0.14 * pulse);
+      put(x, y, y >= waterline ? c.map(channel => Math.round(channel * fill)) : track);
+    }
+    if (status === 'uploading') {
+      const lx = n * .84, ly = n * .17;
+      const radius = n * .045;
+      const halo = n * .105;
+      for (let y = Math.floor(ly - halo); y <= Math.ceil(ly + halo); y++) {
+        for (let x = Math.floor(lx - halo); x <= Math.ceil(lx + halo); x++) {
+          const d = Math.hypot(x - lx, y - ly);
+          if (d <= radius) put(x, y, c, 0.55 + pulse * 0.45);
+          else if (d < halo) put(x, y, c, (1 - (d - radius) / (halo - radius)) * pulse * 0.55);
+        }
+      }
+    }
+    const out = Buffer.alloc(size * size * 4);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      let r = 0, g = 0, b = 0, a = 0;
+      for (let sy = 0; sy < ss; sy++) for (let sx = 0; sx < ss; sx++) {
+        const i = (((y * ss + sy) * n) + x * ss + sx) * 4;
+        const alpha = hi[i + 3] / 255;
+        r += hi[i] * alpha; g += hi[i + 1] * alpha; b += hi[i + 2] * alpha; a += hi[i + 3];
+      }
+      const i = (y * size + x) * 4;
+      out[i] = a ? Math.round(r * 255 / a) : 0;
+      out[i + 1] = a ? Math.round(g * 255 / a) : 0;
+      out[i + 2] = a ? Math.round(b * 255 / a) : 0;
+      out[i + 3] = Math.round(a / 16);
+    }
+    return nativeImage.createFromBuffer(out, { width: size, height: size }).toPNG();
+  };
+  const icon = nativeImage.createEmpty();
+  icon.addRepresentation({ scaleFactor: 1, buffer: render(18), width: 18, height: 18 });
+  icon.addRepresentation({ scaleFactor: 2, buffer: render(36), width: 18, height: 18 });
+  return icon;
+}
+
 // ============================================================
 // 窗口 / 托盘 / 退出
 // ============================================================
 function createTray() {
-  const icon = makeMultiSizeIcon([{ size: 16, scale: 1 }, { size: 32, scale: 2 }]);
-
-  // macOS 菜单栏图标必须是「模板图像」：系统按深色/浅色菜单栏自动反色，
-  // 否则绿色圆标在浅色菜单栏上会很突兀，而且不随系统主题变化。
-  if (process.platform === 'darwin') {
-    try { icon.setTemplateImage(true); } catch (_) {}
-  }
+  const icon = process.platform === 'darwin'
+    ? makeTrayStatusIcon('stopped')
+    : makeMultiSizeIcon([{ size: 16, scale: 1 }, { size: 32, scale: 2 }]);
+  if (process.platform === 'darwin') icon.setTemplateImage(false);
 
   core.tray = new Tray(icon);
   core.tray.setToolTip('飞书视频自动上传');
+  if (process.platform === 'darwin') {
+    let animationTimer = null;
+    let currentStatus = 'stopped';
+    let currentProgress = 0;
+    const renderStatus = (pulse = 1) => {
+      if (!core.tray || core.tray.isDestroyed()) return;
+      const statusIcon = makeTrayStatusIcon(currentStatus, currentProgress, pulse);
+      statusIcon.setTemplateImage(false);
+      core.tray.setImage(statusIcon);
+    };
+    core.setTrayUpdater((status, progress) => {
+      currentStatus = status;
+      currentProgress = progress;
+      if (status === 'uploading') {
+        if (!animationTimer) {
+          animationTimer = setInterval(() => renderStatus((Math.sin(Date.now() / 420) + 1) / 2), 90);
+        }
+        renderStatus((Math.sin(Date.now() / 420) + 1) / 2);
+      } else {
+        if (animationTimer) clearInterval(animationTimer);
+        animationTimer = null;
+        renderStatus();
+      }
+    });
+  }
 
   const contextMenu = Menu.buildFromTemplate([
     { label: '显示主窗口', click: () => showMainWindow() },
@@ -307,15 +319,16 @@ function snapFloatToEdge() {
 function createFloatWindow() {
   core.floatWindow = new BrowserWindow({
     width: 170, height: 26,
-    frame: false, transparent: true,
-    backgroundColor: '#00000000',
+    frame: false, transparent: false, roundedCorners: false,
+    backgroundColor: '#071009', hasShadow: false,
     alwaysOnTop: true, skipTaskbar: true, resizable: false,
+    focusable: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false,
     },
   });
-  core.floatWindow.setBackgroundColor('#00000000');
+  core.floatWindow.setBackgroundColor('#071009');
   core.floatWindow.loadFile(path.join(__dirname, 'renderer', 'float.html'));
   applyFloatPosition();
   core.floatWindow.setVisibleOnAllWorkspaces(true);
@@ -323,9 +336,10 @@ function createFloatWindow() {
 }
 
 function createWindow() {
-  const appIcon = makeMultiSizeIcon([
+  const appIcon = process.platform === 'darwin' ? nativeImage.createFromPath(path.join(__dirname, 'icon.png')) : makeMultiSizeIcon([
     { size: 32, scale: 1 }, { size: 64, scale: 2 }, { size: 128, scale: 4 },
   ]);
+  if (process.platform === 'darwin' && app.dock && !appIcon.isEmpty()) app.dock.setIcon(appIcon);
 
   core.mainWindow = new BrowserWindow({
     width: 960, height: 750, minWidth: 960, minHeight: 750, resizable: true,
@@ -393,20 +407,11 @@ function createWindow() {
 // IPC
 // ============================================================
 function setupIPC() {
-  ipcMain.handle('activate', (_event, code) => {
-    const result = validateActivationCode(code);
-    if (result.valid && !result.alreadyUsed) markActivationUsed(result.idx, '');
-    return result;
-  });
-
-  ipcMain.handle('is-activated', () => isActivated());
-
   // 附上版本号给界面显示。只在返回值上加，不写进配置文件，
   // 否则存档里会留一个过期的版本号字段。
   ipcMain.handle('get-config', () => {
     // 即便还没有配置，也要把这几项带回去 ——
     // 数据目录不可写时 core.config 正好是 null，而那恰恰是最需要告诉用户的时候。
-    // 返回对象里没有 activated 字段，界面仍会走到「弹激活框」那条分支。
     const base = core.config || {};
     return Object.assign({}, base, {
       appVersion: app.getVersion(),
@@ -416,7 +421,6 @@ function setupIPC() {
   });
 
   ipcMain.handle('save-config', async (_event, cfg) => {
-    if (core.config && core.config.activated) cfg.activated = true;
     delete cfg.appVersion;          // 界面传回来的也要摘掉
     delete cfg.platform;
     return await core.saveConfig(cfg);
@@ -430,26 +434,19 @@ function setupIPC() {
     core.state = core.loadState();
 
     const prevDate = core.state.lastDate;
-    const prevUsedRows = core.state.usedRows || 1;
+    let prevUsedRows = core.state.usedRows || 1;
+    if (core.state.layout) prevUsedRows = Math.max(prevUsedRows, upload.computeRows(core.state.layout).lastRow);
 
     const today = core.getTodayMD();
-    if (core.state.lastDate !== today) {
-      core.sendLog('info', `日期变更: ${core.state.lastDate} → ${today}，重置表格状态`);
-      core.state.layout = null;
-      core.state.usedRows = 1;
-      core.state.processedFiles = {};
-      core.state.lastDate = today;
-      core.saveState(core.state);
-    }
 
     core.seen = {};
-    for (const [fp] of Object.entries(core.state.processedFiles || {})) {
+    for (const [fp, record] of Object.entries(core.state.processedFiles || {})) {
       try {
         // 存档里的键一律用正斜杠。Windows 下要换回反斜杠才能 stat；
         // macOS 本来就是正斜杠，换了会得到无效路径 —— seen 表整个为空，
         // 「文件更新后重传」就失效了。
         const real = process.platform === 'win32' ? fp.replace(/\//g, '\\') : fp;
-        core.seen[real] = fs.statSync(real).mtimeMs;
+        core.seen[real] = record.mtimeAtUpload ?? fs.statSync(real).mtimeMs;
       } catch (_) {}
     }
 
@@ -493,17 +490,33 @@ function setupIPC() {
     core.createDailyFolders();
 
     core.sendLog('info', '正在打开飞书表格...');
-    try { await browser.ensureBrowser(); } catch (e) { core.sendLog('error', `浏览器启动失败: ${e.message}`); }
+    try { await browser.ensureBrowser(); } catch (e) {
+      core.monitoring = false;
+      core.sendStatus(false);
+      core.sendLog('error', `浏览器启动失败: ${e.message}`);
+      return { success: false, message: e.message };
+    }
 
     // 跨天：整行删除昨天用过的行，表格回到只剩表头
     if (core.config && core.config.clearPreviousRows && prevDate && prevDate !== today && prevUsedRows > 1) {
       try {
         const page = core.playwrightCtx.page;
-        if (page) await upload.deleteRowRange(page, 2, prevUsedRows);
-        else core.sendLog('warn', '浏览器未就绪，跳过往期行清理');
+        if (!page || !await upload.deleteRowRange(page, 2, prevUsedRows)) throw new Error('往期内容清理失败');
       } catch (e) {
-        core.sendLog('warn', `清除往期行失败: ${e.message}`);
+        core.monitoring = false;
+        core.sendStatus(false);
+        core.sendLog('error', `清除往期行失败: ${e.message}`);
+        return { success: false, message: e.message };
       }
+    }
+
+    if (prevDate !== today) {
+      core.state.layout = null;
+      core.state.usedRows = 1;
+      core.state.processedFiles = {};
+      core.state.lastDate = today;
+      core.seen = {};
+      core.saveState(core.state);
     }
 
     monitor.monitorLoop().catch(e => {
@@ -666,6 +679,12 @@ function checkPatchUpdate() {
     const patchInfo = JSON.parse(fs.readFileSync(patchJson, 'utf-8'));
     const currentVer = app.getVersion();
 
+    const patchData = fs.readFileSync(patchAsar);
+    const digest = crypto.createHash('md5').update(patchData).digest('hex');
+    if (!patchInfo.version || patchInfo.asarSize !== patchData.length || patchInfo.asarMD5 !== digest) {
+      throw new Error('补丁文件校验失败');
+    }
+
     if (patchInfo.version === currentVer) {
       safeRmDir(patchDir);
       return;
@@ -675,12 +694,18 @@ function checkPatchUpdate() {
     const asarBackup = asarTarget + '.bak';
     if (fs.existsSync(asarBackup)) fs.rmSync(asarBackup);
     if (fs.existsSync(asarTarget)) fs.copyFileSync(asarTarget, asarBackup);
-    fs.copyFileSync(patchAsar, asarTarget);
+    try {
+      fs.copyFileSync(patchAsar, asarTarget);
+    } catch (e) {
+      if (fs.existsSync(asarBackup)) fs.copyFileSync(asarBackup, asarTarget);
+      throw e;
+    }
     safeRmDir(patchDir);
 
     pendingUpdateVersion = patchInfo.version;
   } catch (e) {
     pendingUpdateVersion = null;
+    core.sendLog('error', `补丁更新失败: ${e.message}`);
   } finally {
     process.noAsar = false;
   }
@@ -717,7 +742,6 @@ app.whenReady().then(async () => {
     const electronDataDir = path.join(core.CONFIG.dataDir, 'electron-data');
     try { app.setPath('userData', electronDataDir); } catch (_) {}
     try { core.cleanOldLogs(); } catch (_) {}
-    try { loadUsedActivations(); } catch (_) {}
     try { core.config = core.loadConfig(); } catch (_) { core.config = null; }
     core.closeAction = (core.config && core.config.closeAction) || null;
   }
@@ -726,7 +750,7 @@ app.whenReady().then(async () => {
   checkPatchUpdate();
 
   createTray();
-  createFloatWindow();
+  if (process.platform !== 'darwin') createFloatWindow();
   createWindow();
 
   if (pendingUpdateVersion) {
