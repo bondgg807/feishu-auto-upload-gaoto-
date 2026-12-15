@@ -85,8 +85,8 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           image="feishu-upload-$version-arm64.dmg"
-          title="飞书自动上传 $version（macOS Apple 芯片）"
-          notes="适用于搭载 Apple 芯片的 Mac。下载 $image，打开后将「飞书自动上传」拖入「应用程序」。
+          title="飞书自动上传 ${version}（macOS Apple 芯片）"
+          notes="适用于搭载 Apple 芯片的 Mac。下载 ${image}，打开后将「飞书自动上传」拖入「应用程序」。
 
           本版未经过 Apple 公证，首次打开请右键选择「打开」。"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
