@@ -15,10 +15,10 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -34,9 +34,8 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           ./node_modules/.bin/electron-builder --mac --arm64 --dir --publish never
-      - name: Verify application files and sign the app locally on the runner
+      - name: Check packaged code and icon
         run: |
-          app="dist/mac-arm64/飞书自动上传.app"
           node <<'NODE'
           const assert = require('node:assert/strict');
           const fs = require('node:fs');
@@ -49,7 +48,10 @@ jobs:
           }
           assert.equal(JSON.parse(asar.extractFile(archive, 'package.json')).version, require('./package.json').version);
           NODE
-          lipo -verify_arch arm64 "$app/Contents/MacOS/飞书自动上传"
+      - name: Verify architecture and sign on the Mac runner
+        run: |
+          app="dist/mac-arm64/飞书自动上传.app"
+          lipo "$app/Contents/MacOS/飞书自动上传" -verify_arch arm64
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
       - name: Create and verify the installer
@@ -62,13 +64,9 @@ jobs:
           ln -s /Applications "$stage/Applications"
           hdiutil create -volname "飞书自动上传 $version" -srcfolder "$stage" -format UDZO "$image"
           hdiutil verify "$image"
-          shasum -a 256 "$image" > "$image.sha256"
-          echo "version=$version" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v6
+          shasum -a 256 "$image" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
         with:
-          name: feishu-upload-${{ env.version }}-arm64
-          path: |
-            feishu-upload-*-arm64.dmg
-            feishu-upload-*-arm64.dmg.sha256
+          path: feishu-upload-*-arm64.dmg
           if-no-files-found: error
-          compression-level: 0
+          archive: false
