@@ -92,7 +92,7 @@ async function renameIfNeeded(filePath, datePrefix) {
 // ============================================================
 // 文件稳定性检测
 // ============================================================
-async function waitForStable(filePath, maxWaitMs = 60000) {
+async function waitForStable(filePath, maxWaitMs = 60000, result = {}) {
   const core = require('./core');
   const checkInterval = 1000;
   let lastSize = -1;
@@ -101,26 +101,46 @@ async function waitForStable(filePath, maxWaitMs = 60000) {
   let stableCount = 0;
   const requiredStable = 10;
 
-  for (let elapsed = 0; elapsed < maxWaitMs; elapsed += checkInterval) {
-    if (core.stopRequested) return false;
-    await sleep(checkInterval);
+  result.reason = 'timeout';
+  for (let elapsed = 0; elapsed <= maxWaitMs; elapsed += checkInterval) {
+    if (core.stopRequested) {
+      result.reason = 'stopped';
+      return false;
+    }
     try {
       const stat = fs.statSync(filePath);
       const identity = `${stat.dev}:${stat.ino}:${stat.ctimeMs}`;
       if (stat.size === lastSize && stat.mtimeMs === lastMtime && identity === lastIdentity && stat.size > 0) {
         stableCount++;
-        if (stableCount >= requiredStable) return true;
+        if (stableCount >= requiredStable) {
+          result.reason = 'stable';
+          return true;
+        }
       } else {
         stableCount = 0;
         lastSize = stat.size;
         lastMtime = stat.mtimeMs;
         lastIdentity = identity;
       }
-    } catch (_) {
-      stableCount = 0;
+    } catch (error) {
+      result.reason = error.code === 'ENOENT' || error.code === 'ENOTDIR' ? 'missing' : 'unreadable';
+      result.error = error.code || error.message;
+      return false;
     }
+    if (elapsed < maxWaitMs) await sleep(checkInterval);
   }
   return false;
+}
+
+function logUnstableFile(filePath, result) {
+  const name = path.basename(filePath);
+  if (result.reason === 'missing') {
+    sendLog('info', `文件已移动或重命名，重新扫描: ${name}`);
+  } else if (result.reason === 'unreadable') {
+    sendLog('warn', `无法读取文件，稍后重试: ${name} (${result.error})`);
+  } else if (result.reason !== 'stopped') {
+    sendLog('warn', `文件尚未稳定，稍后重试: ${name}`);
+  }
 }
 
 // ============================================================
@@ -268,8 +288,10 @@ async function monitorLoop() {
 
           // 导出源文件必须先稳定，才能重命名或替换已有成品。
           const renaming = needsRename(filePath, datePrefix);
-          if (renaming && !await waitForStable(filePath)) {
-            if (!core.stopRequested) sendLog('warn', `文件仍在写入，稍后重试: ${path.basename(filePath)}`);
+          const stability = {};
+          if (renaming && !await waitForStable(filePath, 60000, stability)) {
+            if (!core.stopRequested) logUnstableFile(filePath, stability);
+            if (stability.reason === 'missing') break;
             continue;
           }
           let actualPath = await renameIfNeeded(filePath, datePrefix);
@@ -313,7 +335,12 @@ async function monitorLoop() {
                 if (renaming || (lastSeen && mtime !== lastSeen)) {
                   sendLog('found', `文件更新: ${path.basename(actualPath)}`);
                   if (core.stopRequested) break;
-                  if (!await waitForStable(actualPath)) continue;
+                  const stability = {};
+                  if (!await waitForStable(actualPath, 60000, stability)) {
+                    if (!core.stopRequested) logUnstableFile(actualPath, stability);
+                    if (stability.reason === 'missing') break;
+                    continue;
+                  }
                   const uploadMtime = fs.statSync(actualPath).mtimeMs;
                   // 按结构现算目标格，不用存档里的地址 —— 插行会让行号下移，
                   // 存下来的绝对地址会过期，拿它重传就会传错格子
@@ -345,10 +372,11 @@ async function monitorLoop() {
           const todayCount = Object.values(core.state.processedFiles).filter(r => !r.skipped).length + 1;
           sendLog('found', `发现 (第 ${todayCount} 个): ${path.basename(actualPath)}`);
           sendFloatStatus('running', `上传中 (${todayCount})`);
-          const stable = await waitForStable(actualPath);
+          const stable = await waitForStable(actualPath, 60000, stability);
           if (core.stopRequested) break;
           if (!stable) {
-            sendLog('warn', `文件仍在写入，稍后重试: ${path.basename(actualPath)}`);
+            logUnstableFile(actualPath, stability);
+            if (stability.reason === 'missing') break;
             continue;
           }
 

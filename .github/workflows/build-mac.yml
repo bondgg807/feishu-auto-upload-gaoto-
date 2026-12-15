@@ -1,29 +1,74 @@
 name: Build macOS
+
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'release/macos-*']
   pull_request:
+    branches: [main]
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
       - name: Install dependencies
-        run: npm ci
-      - name: Check and build Apple Silicon app
-        run: npm run build
+        run: npm ci --no-audit --no-fund
+      - name: Check source and generate the lightning icon
+        run: |
+          node check.js
+          node --check monitor.js
+          node make-icon.js
+      - name: Build Apple Silicon app
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-      - uses: actions/upload-artifact@v4
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          ./node_modules/.bin/electron-builder --mac --arm64 --dir --publish never
+      - name: Verify application files and sign the app locally on the runner
+        run: |
+          app="dist/mac-arm64/飞书自动上传.app"
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const asar = require('@electron/asar');
+          const archive = 'dist/mac-arm64/飞书自动上传.app/Contents/Resources/app.asar';
+          const files = asar.listPackage(archive);
+          assert(!files.some(name => /^\/?data\/|\.(log|bak)$/.test(name)));
+          for (const name of ['monitor.js', 'main.js', 'icon.png']) {
+            assert(asar.extractFile(archive, name).equals(fs.readFileSync(name)), name);
+          }
+          assert.equal(JSON.parse(asar.extractFile(archive, 'package.json')).version, require('./package.json').version);
+          NODE
+          lipo -verify_arch arm64 "$app/Contents/MacOS/飞书自动上传"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+      - name: Create and verify the installer
+        run: |
+          version=$(node -p "require('./package.json').version")
+          image="feishu-upload-$version-arm64.dmg"
+          stage="$RUNNER_TEMP/installer"
+          mkdir "$stage"
+          ditto "dist/mac-arm64/飞书自动上传.app" "$stage/飞书自动上传.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "飞书自动上传 $version" -srcfolder "$stage" -format UDZO "$image"
+          hdiutil verify "$image"
+          shasum -a 256 "$image" > "$image.sha256"
+          echo "version=$version" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v6
         with:
-          name: macos-apple-silicon
+          name: feishu-upload-${{ env.version }}-arm64
           path: |
-            dist/*.dmg
-            dist/*.zip
+            feishu-upload-*-arm64.dmg
+            feishu-upload-*-arm64.dmg.sha256
           if-no-files-found: error
+          compression-level: 0
