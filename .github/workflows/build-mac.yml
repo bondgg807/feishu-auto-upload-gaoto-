@@ -2,13 +2,19 @@ name: Build macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '要发布的标签，例如 v1.6.8；留空则只构建不发布'
+        required: false
+        type: string
   push:
     branches: [main, 'release/macos-*']
+    tags: ['v*']
   pull_request:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -70,3 +76,26 @@ jobs:
           path: feishu-upload-*-arm64.dmg
           if-no-files-found: error
           archive: false
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          image="feishu-upload-$version-arm64.dmg"
+          title="飞书自动上传 $version（macOS Apple 芯片）"
+          notes="适用于搭载 Apple 芯片的 Mac。下载 $image，打开后将「飞书自动上传」拖入「应用程序」。
+
+          本版未经过 Apple 公证，首次打开请右键选择「打开」。"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$image" --clobber
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            gh release create "$RELEASE_TAG" "$image" --title "$title" --notes "$notes" --target "$GITHUB_SHA"
+          else
+            gh release create "$RELEASE_TAG" "$image" --title "$title" --notes "$notes"
+          fi
+          if [[ "$RELEASE_TAG" != *-* ]]; then
+            gh release edit "$RELEASE_TAG" --latest
+          fi
