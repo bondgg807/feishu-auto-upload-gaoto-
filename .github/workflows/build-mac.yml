@@ -1,0 +1,55 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run checks
+        run: npm test
+
+      - name: Build Apple silicon app and installer
+        run: npx electron-builder --mac dmg --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Package update payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$GITHUB_WORKSPACE/dist/mac-arm64/飞书自动上传.app"
+          ASAR="$APP/Contents/Resources/app.asar"
+          test -f "$ASAR"
+          mkdir -p "$GITHUB_WORKSPACE/patch-mac-arm64"
+          cp "$ASAR" "$GITHUB_WORKSPACE/patch-mac-arm64/app.asar"
+          node -e 'const fs=require("node:fs");const crypto=require("node:crypto");const path="patch-mac-arm64/app.asar";const data=fs.readFileSync(path);const pkg=require("./package.json");fs.writeFileSync("patch-mac-arm64/patch.json",JSON.stringify({version:pkg.version,productName:pkg.build.productName,timestamp:new Date().toISOString(),asarSize:data.length,asarSHA256:crypto.createHash("sha256").update(data).digest("hex")},null,2)+"\n");'
+          ditto -ck --sequesterRsrc --keepParent "$GITHUB_WORKSPACE/patch-mac-arm64" "$GITHUB_WORKSPACE/patch-mac-arm64.zip"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: feishu-macos-arm64-${{ github.sha }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            patch-mac-arm64.zip
+          if-no-files-found: error
+          retention-days: 30

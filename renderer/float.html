@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>监控状态</title>
+<style>
+  /* ============================================================
+     悬浮窗 — 固定 MAX 终端风格
+     方形边角、文字单行、进度从绿色方块那一侧出发
+     ============================================================ */
+  @font-face {
+    font-family: 'Share Tech Mono';
+    src: url('fonts/ShareTechMono.ttf') format('truetype');
+    font-weight: 400; font-style: normal; font-display: block;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  html, body {
+    width:100%; height:100vh;
+    background:#071009; overflow:hidden;
+    font-family:'Share Tech Mono','Microsoft YaHei',Consolas,monospace;
+    font-variant-numeric:tabular-nums;
+    user-select:none; cursor:grab;
+  }
+
+  .island {
+    position:relative; overflow:hidden;
+    width:170px; height:26px;
+    border-radius:0;
+    background:#071009;
+    border:1px solid #3cdc6e;
+    box-shadow:none;
+    display:flex; align-items:center;
+    transition:width .36s cubic-bezier(.34,1.56,.64,1),
+               height .36s cubic-bezier(.34,1.56,.64,1);
+  }
+  /* 扫描线 */
+  .island::after {
+    content:''; position:absolute; inset:0; pointer-events:none; z-index:6;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.3) 0 1px,transparent 1px 2px);
+  }
+
+  /* 横版（贴上/下边） */
+  .island.expanded { width:310px; }
+
+  /* 竖版（贴左/右边） */
+  .island.edge-left, .island.edge-right {
+    width:30px; height:170px; flex-direction:column;
+  }
+  .island.edge-left.expanded, .island.edge-right.expanded {
+    width:30px; height:310px;
+  }
+
+  /* ---- 进度填充：始终从绿色方块那一侧出发 ---- */
+  .progress-fill {
+    position:absolute; z-index:1;
+    background:#174b29;
+  }
+  /* 横版：方块在左 → 左往右 */
+  .island .progress-fill {
+    left:0; top:0; bottom:0; width:var(--pct,0%);
+    transition:width .4s ease;
+  }
+  /* 竖版：方块在上 → 上往下 */
+  .island.edge-left .progress-fill,
+  .island.edge-right .progress-fill {
+    left:0; right:0; top:0; bottom:auto;
+    width:auto; height:var(--pct,0%);
+    transition:height .4s ease;
+  }
+
+  /* ---- 内容 ---- */
+  .inner {
+    position:relative; z-index:4;
+    display:flex; align-items:center; gap:8px;
+    padding:0 9px; width:100%; min-width:0;
+  }
+  .island.edge-left .inner, .island.edge-right .inner {
+    flex-direction:column; padding:8px 0; gap:8px;
+    height:100%; justify-content:flex-start;
+  }
+
+  /* 状态方块 */
+  .px { width:8px; height:8px; flex-shrink:0; background:rgba(94,240,138,.4); }
+  .state-running .px { background:#5ef08a; box-shadow:none;
+    animation:pxblink 1.2s steps(1) infinite; }
+  .state-error .px { background:#ff6b6b; box-shadow:none; }
+  @keyframes pxblink { 0%,55%{opacity:1} 56%,100%{opacity:.25} }
+
+  /* 文字：横版单行 */
+  .main-text {
+    font-size:11.5px; letter-spacing:.6px; color:#d6ffe4;
+    text-shadow:none;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    flex:1; min-width:0;
+  }
+  .sub-text {
+    font-size:10.5px; letter-spacing:.4px; color:rgba(94,240,138,.8);
+    white-space:nowrap; flex-shrink:0;
+  }
+  .state-error .main-text { color:#ffd4d4; text-shadow:none; }
+  .state-error .sub-text { color:rgba(255,107,107,.85); }
+  .state-stopped .main-text { color:rgba(94,240,138,.75); text-shadow:none; }
+
+  /* 文字：竖版竖排。
+     writing-mode 下宽高语义互换，必须显式给 height，
+     用 flex:1 会把文字高度算成 0 → 看不见。 */
+  .island.edge-left .main-text, .island.edge-right .main-text {
+    writing-mode:vertical-rl; text-orientation:mixed;
+    letter-spacing:1.4px; flex:none;
+    height:calc(100% - 16px); width:auto; min-width:0;
+  }
+  .island.edge-left .sub-text, .island.edge-right .sub-text {
+    writing-mode:vertical-rl; letter-spacing:.6px;
+  }
+</style>
+</head>
+<body>
+
+<div id="island" class="island state-stopped edge-top">
+  <div id="progressFill" class="progress-fill"></div>
+  <div class="inner">
+    <div class="px"></div>
+    <div id="mainText" class="main-text">就绪</div>
+    <div id="subText" class="sub-text"></div>
+  </div>
+</div>
+
+<script>
+  const $island = document.getElementById('island');
+  const $main = document.getElementById('mainText');
+  const $sub = document.getElementById('subText');
+
+  // 窗口尺寸：横 收起 170×26 / 展开 310×26；竖 收起 30×170 / 展开 30×310
+  const COLLAPSED = { w: 170, h: 26 };
+  const EXPANDED = { w: 310, h: 26 };
+  const VERTICAL = { w: 30, h: 170 };
+  const VERTICAL_EXPANDED = { w: 30, h: 310 };
+  const MORPH_MS = 380;
+  let expanded = false;
+  let currentEdge = 'top';
+  let collapseTimer = null;
+
+  function isVerticalEdge() {
+    return currentEdge === 'left' || currentEdge === 'right';
+  }
+
+  function dimsFor(base) {
+    if (!isVerticalEdge()) return base;
+    return base === EXPANDED ? VERTICAL_EXPANDED : VERTICAL;
+  }
+
+  function updateTime() {
+    const now = new Date();
+    const md = `${now.getMonth() + 1}.${now.getDate()}`;
+    const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    return `${md} ${hm}`;
+  }
+
+  function setExpanded(on) {
+    if (expanded === on) return;
+    expanded = on;
+    if (collapseTimer) { clearTimeout(collapseTimer); collapseTimer = null; }
+
+    if (on) {
+      window.api.floatResize(dimsFor(EXPANDED));
+      requestAnimationFrame(() => $island.classList.add('expanded'));
+    } else {
+      $island.classList.remove('expanded');
+      collapseTimer = setTimeout(() => {
+        window.api.floatResize(dimsFor(COLLAPSED));
+        collapseTimer = null;
+      }, MORPH_MS);
+    }
+  }
+
+  // 文件名瘦身：去掉日期用户名前缀和扩展名，悬浮窗太窄放不下全名
+  function slim(s) {
+    return String(s || '')
+      .replace(/^\d{4}-[^-]+-/, '')
+      .replace(/\.(mp4|mov|avi|mkv)$/i, '')
+      .replace(/^✓\s*完成:\s*/, '✓ ')
+      .replace(/^上传:\s*/, '');
+  }
+
+  // 状态更新
+  window.api.onFloatStatus(({ status, step }) => {
+    $island.classList.remove('state-running', 'state-error', 'state-stopped');
+
+    if (status === 'running') {
+      $island.classList.add('state-running');
+      if (step === '上传中…') {
+        setExpanded(true);
+      } else {
+        $island.style.setProperty('--pct', '0%');
+        setExpanded(false);
+      }
+    } else if (status === 'error') {
+      $island.classList.add('state-error');
+      $island.style.setProperty('--pct', '0%');
+      setExpanded(false);
+    } else {
+      $island.classList.add('state-stopped');
+      $island.style.setProperty('--pct', '0%');
+      setExpanded(false);
+    }
+
+    $main.textContent = slim(step) || (status === 'running' ? '监控中' : status === 'error' ? '出错' : '就绪');
+    $sub.textContent = status === 'running' ? updateTime() : '';
+  });
+
+  // 上传进度 —— 文件名和大小/百分比同一行
+  window.api.onFloatProgress(({ pct, text }) => {
+    const p = Math.min(Math.max(pct || 0, 0), 100);
+    $island.style.setProperty('--pct', p + '%');
+    if (text) {
+      // text 形如「上传 68% · 91/134MB」，拆成 主文字 + 右侧小字
+      const mb = text.match(/([\d.]+\s*\/\s*[\d.]+\s*MB)/i);
+      const pc = text.match(/(\d+)\s*%/);
+      if (mb) {
+        $sub.textContent = mb[1].replace(/\s+/g, '');
+        $main.textContent = pc ? `上传 ${pc[1]}%` : '上传中';
+      } else {
+        $main.textContent = slim(text);
+        $sub.textContent = pc ? pc[1] + '%' : '';
+      }
+    }
+  });
+
+  // 吸附边缘变化 → 翻转形状 + 调整窗口方向
+  window.api.onFloatEdge(({ edge }) => {
+    currentEdge = edge || 'top';
+    $island.classList.remove('edge-top', 'edge-bottom', 'edge-left', 'edge-right');
+    $island.classList.add('edge-' + currentEdge);
+    window.api.floatResize(dimsFor(expanded ? EXPANDED : COLLAPSED));
+  });
+
+  setInterval(() => {
+    if ($island.classList.contains('state-running') && !expanded) {
+      $sub.textContent = updateTime();
+    }
+  }, 60000);
+
+  // ---- 手动拖拽 + 点击区分（系统拖拽事件在 Windows 上不可靠） ----
+  let dragging = false;
+  let dragStartPos = null;
+
+  $island.addEventListener('pointerdown', (e) => {
+    dragging = false;
+    dragStartPos = { x: e.screenX, y: e.screenY };
+    try { $island.setPointerCapture(e.pointerId); } catch (_) {}
+    window.api.floatDragStart({ sx: e.screenX, sy: e.screenY });
+  });
+
+  $island.addEventListener('pointermove', (e) => {
+    if (dragStartPos === null) return;
+    const dx = e.screenX - dragStartPos.x;
+    const dy = e.screenY - dragStartPos.y;
+    if (!dragging && Math.abs(dx) + Math.abs(dy) > 3) {
+      dragging = true;
+      $island.style.cursor = 'grabbing';
+    }
+    if (dragging) window.api.floatDragMove({ sx: e.screenX, sy: e.screenY });
+  });
+
+  $island.addEventListener('pointerup', () => {
+    const wasDrag = dragging;
+    if (wasDrag) window.api.floatDragEnd();
+    dragging = false;
+    dragStartPos = null;
+    $island.style.cursor = 'grab';
+    if (!wasDrag) window.api.floatClick();
+  });
+</script>
+</body>
+</html>
